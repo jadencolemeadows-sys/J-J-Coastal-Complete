@@ -17,4 +17,6 @@ It is a plain HTML and CSS site with no build step. Every file here is served ex
 
 Open `index.html` in any web browser. The pages are written to be hosted at https://jj-coastal-complete.pages.dev/ (Cloudflare Pages), and their search-engine tags point there.
 
-To publish with Cloudflare Pages, connect this repository and use no build command, with the output folder set to the repository root (`/`).
+## Publishing
+
+Every change saved to the `main` branch is published to Cloudflare Pages by the workflow in `.github/workflows/deploy.yml`. It needs two repository secrets, `CLOUDFLARE_API_TOKEN` (a Cloudflare API token with Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, the workflow runs but skips publishing.
