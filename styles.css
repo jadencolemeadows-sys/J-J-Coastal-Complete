@@ -513,3 +513,5 @@ nav .btn.emerg { display: inline-flex; }
   .jaymark .jayfig { width: 82%; }
   .jaymark .jayfig .yrs { left: auto; top: auto; right: -14px; bottom: 4%; max-width: 190px; padding: 8px 10px; }
 }
+/* phone gallery: two across */
+@media (max-width: 640px) { .gallery, .gallery.plain { grid-template-columns: repeat(2, 1fr); gap: 8px; } .gallery figcaption { font-size: 14px; padding: 8px 10px; } }
