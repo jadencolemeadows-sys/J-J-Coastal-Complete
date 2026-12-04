@@ -491,3 +491,16 @@ nav .btn.emerg { display: inline-flex; }
   .wgh h3 { font-size: 26px; }
 }
 @media (prefers-reduced-motion: reduce) { .wstrip img { transition: none; } }
+
+/* ---- hero photo v2 (Dec 4): full photo, arms included; 15+ box sits over the same spot on the photo ---- */
+.jaymark { overflow: hidden; }
+.jaymark::before { bottom: -16%; }
+.jaymark .jayfig { position: relative; width: min(100%, 470px); }
+.jaymark .jayfig picture { width: 100%; }
+.jaymark .jayfig .yrs { left: 46%; top: 78.8%; right: -1px; bottom: 5.4%; max-width: none; padding: 6px 14px; gap: 10px; }
+@media (max-width: 880px) {
+  .jaymark .jayfig { width: 90%; }
+  .jaymark .jayfig .yrs { left: 46%; right: -1px; bottom: 5.4%; padding: 4px 8px; gap: 8px; max-width: none; }
+  .jaymark .jayfig .yrs b { font-size: 26px; }
+  .jaymark .jayfig .yrs span { font-size: 11px; line-height: 1.25; }
+}
