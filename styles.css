@@ -232,3 +232,14 @@ footer.sitefoot { background: var(--dark); color: #eef0f1; border-top: 1px solid
 .hero .trust span::before { color: #0a5c6b; }
 .linkpills a:hover { background: #9fd3dc; color: #0a5c6b; }
 @media (prefers-reduced-motion: reduce) { .btn.solid:active { transform: none; } }
+
+/* Recent work photos */
+.feature { display: flex; flex-wrap: wrap; gap: 40px; align-items: center; margin-bottom: 40px; }
+.feature img { flex: 1 1 320px; max-width: 460px; width: 100%; height: auto; display: block; border: 2px solid var(--ink); }
+.feature .txt { flex: 1 1 320px; display: flex; flex-direction: column; gap: 16px; }
+.gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.gallery figure { margin: 0; background: #fff; border: 1px solid var(--line); }
+.gallery img { display: block; width: 100%; aspect-ratio: 4 / 5; object-fit: cover; height: auto; }
+.gallery figcaption { padding: 10px 12px; font-size: 16px; color: var(--muted); line-height: 1.4; }
+.workcta { margin-top: 32px; display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: center; justify-content: space-between; border-top: 6px solid #9fd3dc; padding-top: 24px; }
+.workcta p { margin: 0; font-size: 20px; color: var(--ink); font-weight: 600; max-width: 560px; }
