@@ -535,11 +535,11 @@ nav .btn.emerg { display: inline-flex; }
 .aboutlinks a { margin-right: 22px; font-weight: 600; }
 @media (max-width: 880px) { .aboutwrap { grid-template-columns: 1fr; gap: 28px; } .aboutfig { max-width: 360px; margin: 0 auto; width: 100%; } .abouttext p { font-size: 17px; } }
 
-/* About in the top menu (Dec 4); on phones the menu links sit on their own swipeable row */
+/* About in the top menu (Dec 4); on phones the menu links sit on their own row under the buttons */
 nav .nl { display: contents; }
 @media (max-width: 640px) {
-  nav .nl { order: 2; display: flex; width: 100%; gap: 20px; overflow-x: auto; white-space: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-top: 2px; }
-  nav .nl::-webkit-scrollbar { display: none; }
+  nav { width: 100%; }
+  nav .nl { order: 2; display: flex; flex-wrap: wrap; width: 100%; min-width: 0; gap: 0 18px; padding-top: 2px; }
   nav a.l { display: inline-block; font-size: 15px; padding: 6px 0; }
 }
 @media (min-width: 881px) {
