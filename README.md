@@ -15,7 +15,7 @@ It is a plain HTML and CSS site with no build step. Every file here is served ex
 
 ## Viewing it
 
-The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-complete.pages.dev). To look at the files locally, open `index.html` in any web browser.
+The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-complete.pages.dev). Links use site-root paths (like `/services/`), so to look at the files locally, run `python3 -m http.server` in this folder and open http://localhost:8000.
 
 ## How changes go live
 
@@ -24,3 +24,8 @@ The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-comp
 3. **Changes:** edits are made on a side branch. Cloudflare builds a preview for each branch at `https://<branch-name>.j-j-coastal-complete.pages.dev`.
 4. **Review:** the preview is checked and approved.
 5. **Live:** the branch is merged into `main`, and Cloudflare publishes it to https://jjcoastalcomplete.pro on its own.
+
+## Google
+
+- `robots.txt` lets search engines crawl every page and points them to the sitemap.
+- `sitemap.xml` lists every page at https://jjcoastalcomplete.pro. When a page is added, add it here too.
