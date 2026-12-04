@@ -526,3 +526,11 @@ nav .btn.emerg { display: inline-flex; }
   .jaymark .jayfig { width: 78%; }
   .jaymark .jayfig .yrs { left: auto; right: auto; top: auto; bottom: auto; max-width: none; padding: 8px 12px; }
 }
+/* about page */
+.aboutwrap { display: grid; grid-template-columns: minmax(0, 380px) 1fr; gap: 48px; align-items: start; }
+.aboutfig { background: radial-gradient(circle at 50% 40%, #b9e1e7 0%, #9fd3dc 58%, #86c4cf 100%); padding: 24px 24px 0; }
+.aboutfig img { display: block; width: 100%; height: auto; }
+.abouttext p { font-size: 18px; line-height: 1.65; margin: 0 0 18px; max-width: 680px; }
+.abouttext .abouttag { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 24px; line-height: 1.3; color: #0a5c6b; text-transform: uppercase; letter-spacing: .02em; }
+.aboutlinks a { margin-right: 22px; font-weight: 600; }
+@media (max-width: 880px) { .aboutwrap { grid-template-columns: 1fr; gap: 28px; } .aboutfig { max-width: 360px; margin: 0 auto; width: 100%; } .abouttext p { font-size: 17px; } }
