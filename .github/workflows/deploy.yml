@@ -1,5 +1,11 @@
-# Publishes the website to Cloudflare Pages (jj-coastal-complete.pages.dev)
-# every time a change is saved to the main branch.
+# Publishes the website to Cloudflare Pages (project: jj-coastal-complete).
+#
+# How changes go live:
+#   - A push to any side branch makes a PREVIEW at
+#     https://<branch-name>.jj-coastal-complete.pages.dev (the link also shows
+#     on the run's summary page and in the repo's Deployments list).
+#   - When the preview is approved, the branch is merged into main, and the
+#     push to main publishes it LIVE at https://jj-coastal-complete.pages.dev
 #
 # It needs two repository secrets (Settings > Secrets and variables > Actions):
 #   CLOUDFLARE_API_TOKEN  - a Cloudflare API token with "Cloudflare Pages: Edit"
@@ -9,8 +15,12 @@ name: Deploy to Cloudflare Pages
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   deploy:
@@ -33,11 +43,27 @@ jobs:
         if: env.HAS_TOKEN != 'true'
         run: echo "Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID as repository secrets to turn on publishing."
 
-      - name: Deploy
+      - name: Deploy (preview for side branches, live for main)
+        id: deploy
         if: env.HAS_TOKEN == 'true'
         uses: cloudflare/wrangler-action@v3
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          command: pages deploy _site --project-name=jj-coastal-complete --branch=main
+          command: pages deploy _site --project-name=jj-coastal-complete --branch=${{ github.ref_name }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Show the link
+        if: env.HAS_TOKEN == 'true'
+        env:
+          BRANCH: ${{ github.ref_name }}
+          DEPLOY_URL: ${{ steps.deploy.outputs.deployment-url }}
+          ALIAS_URL: ${{ steps.deploy.outputs.pages-deployment-alias-url }}
+        run: |
+          {
+            if [ "$BRANCH" = "main" ]; then echo "### Live: https://jj-coastal-complete.pages.dev"; else echo "### Preview for \`$BRANCH\`"; fi
+            echo ""
+            echo "This deploy: $DEPLOY_URL"
+            echo ""
+            echo "Branch link: $ALIAS_URL"
+          } >> "$GITHUB_STEP_SUMMARY"

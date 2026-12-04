@@ -17,6 +17,12 @@ It is a plain HTML and CSS site with no build step. Every file here is served ex
 
 Open `index.html` in any web browser. The pages are written to be hosted at https://jj-coastal-complete.pages.dev/ (Cloudflare Pages), and their search-engine tags point there.
 
-## Publishing
+## How changes go live
 
-Every change saved to the `main` branch is published to Cloudflare Pages by the workflow in `.github/workflows/deploy.yml`. It needs two repository secrets, `CLOUDFLARE_API_TOKEN` (a Cloudflare API token with Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, the workflow runs but skips publishing.
+1. **The code:** the whole site lives in this repo.
+2. **Hosting:** Cloudflare Pages (project `jj-coastal-complete`) is fed by this repo through the workflow in `.github/workflows/deploy.yml`.
+3. **Changes:** edits are made on a side branch. Each push to that branch builds a preview at `https://<branch-name>.jj-coastal-complete.pages.dev`.
+4. **Review:** the preview is checked and approved.
+5. **Live:** the branch is merged into `main`, and the push to `main` publishes it at https://jj-coastal-complete.pages.dev.
+
+The workflow needs two repository secrets: `CLOUDFLARE_API_TOKEN` (a Cloudflare API token with Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, it runs but skips publishing.
