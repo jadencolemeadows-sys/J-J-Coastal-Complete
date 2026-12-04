@@ -25,4 +25,4 @@ Open `index.html` in any web browser. The pages are written to be hosted at http
 4. **Review:** the preview is checked and approved.
 5. **Live:** the branch is merged into `main`, and the push to `main` publishes it at https://jj-coastal-complete.pages.dev.
 
-The workflow needs two repository secrets: `CLOUDFLARE_API_TOKEN` (a Cloudflare API token with Cloudflare Pages: Edit) and `CLOUDFLARE_ACCOUNT_ID`. Until they are added, it runs but skips publishing.
+The workflow needs one repository secret, `CLOUDFLARE_API_TOKEN` (a Cloudflare API token with Cloudflare Pages: Edit). Add `CLOUDFLARE_ACCOUNT_ID` too only if that token can reach more than one Cloudflare account. Until the token is added, the workflow runs but skips publishing.
