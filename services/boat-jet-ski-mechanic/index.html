@@ -194,7 +194,12 @@
               "url": "https://jjcoastalcomplete.pro/services/spark-plug-replacement/"
             },
             "priceCurrency": "USD",
-            "price": "150"
+            "priceSpecification": {
+              "@type": "PriceSpecification",
+              "minPrice": "150",
+              "priceCurrency": "USD"
+            },
+            "description": "Spark plug change out starting at $150"
           },
           {
             "@type": "Offer",
@@ -219,7 +224,12 @@
               "url": "https://jjcoastalcomplete.pro/services/engine-tune-up-diagnostics/"
             },
             "priceCurrency": "USD",
-            "price": "120"
+            "priceSpecification": {
+              "@type": "PriceSpecification",
+              "minPrice": "120",
+              "priceCurrency": "USD"
+            },
+            "description": "Engine tune-up and diagnosis starting at $120"
           },
           {
             "@type": "Offer",
@@ -364,6 +374,134 @@
               "name": "Electrical, HVAC & Plumbing",
               "url": "https://jjcoastalcomplete.pro/services/electrical-hvac-plumbing/"
             }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Engine Repair",
+              "url": "https://jjcoastalcomplete.pro/services/engine-repair/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Oil Changes & Filters",
+              "url": "https://jjcoastalcomplete.pro/services/oil-change-filters/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Fuel System & Gas Problems",
+              "url": "https://jjcoastalcomplete.pro/services/fuel-system-repair/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Starter & Alternator Replacement",
+              "url": "https://jjcoastalcomplete.pro/services/starter-alternator-replacement/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Windshield Wipers & Car Windows",
+              "url": "https://jjcoastalcomplete.pro/services/windshield-car-window-repair/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Headlights & Bulbs",
+              "url": "https://jjcoastalcomplete.pro/services/headlight-bulb-replacement/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Tile Installation & Repair",
+              "url": "https://jjcoastalcomplete.pro/services/tile-installation-repair/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Drywall Repair",
+              "url": "https://jjcoastalcomplete.pro/services/drywall-repair/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Windows, Glass & Mirrors",
+              "url": "https://jjcoastalcomplete.pro/services/window-glass-mirror-installation/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Toilet Repair & Replacement",
+              "url": "https://jjcoastalcomplete.pro/services/toilet-repair-replacement/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Light Fixture Installation",
+              "url": "https://jjcoastalcomplete.pro/services/light-fixture-installation/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Ceiling Fan Installation",
+              "url": "https://jjcoastalcomplete.pro/services/ceiling-fan-installation/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Outlets & Switches",
+              "url": "https://jjcoastalcomplete.pro/services/outlet-switch-replacement/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Stucco Repair",
+              "url": "https://jjcoastalcomplete.pro/services/stucco-repair/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Caulking & Sealing",
+              "url": "https://jjcoastalcomplete.pro/services/caulking-sealing/"
+            }
+          },
+          {
+            "@type": "Offer",
+            "itemOffered": {
+              "@type": "Service",
+              "name": "Door Knobs, Locks & Hinges",
+              "url": "https://jjcoastalcomplete.pro/services/door-knobs-locks-hinges/"
+            }
           }
         ]
       }
@@ -504,6 +642,7 @@
       <a class="l" href="/work/">Our Work</a>
       <a class="l" href="/areas/">Service Areas</a>
       <a class="l" href="/contact/">Contact</a>
+      <a class="btn emerg sm" href="/emergency/">Emergency</a>
       <a class="btn light solid sm" href="tel:+17272835676">Call 727-283-5676</a>
     </nav>
   </div>
@@ -514,8 +653,8 @@
     <nav class="crumbs" aria-label="Breadcrumb"><a href="/">Home</a> <span aria-hidden="true">/</span> <a href="/services/">Services</a> <span aria-hidden="true">/</span> <span aria-current="page">Mobile Boat &amp; Jet Ski Mechanic</span></nav>
     <p class="eyebrow">Madeira Beach &middot; Pinellas County</p>
     <h1>Mobile Boat &amp; Jet Ski Mechanic in Madeira Beach, FL</h1>
-    <p class="lead">Marine maintenance, repairs and diagnostics at the dock or driveway. Call or text 727-283-5676 for a free quote.</p>
-    <p class="chip">Free<small>quotes</small></p>
+    <p class="lead">Marine maintenance, repairs and diagnostics at the dock or driveway. Call or text 727-283-5676 for a free estimate.</p>
+    <p class="chip">Free<small>estimates</small></p>
     <div class="cta"><a class="btn solid" href="tel:+17272835676">Call 727-283-5676</a><a class="btn" href="sms:+17272835676">Text photos for an estimate</a></div>
   </div>
 </section>
@@ -525,7 +664,7 @@
       <h2>Mobile Boat &amp; Jet Ski Mechanic from J&amp;J Coastal Complete</h2>
       <p>Boats and jet skis are hard to move when something is wrong. A mobile mechanic brings the work to your dock, marina or driveway instead of the other way around.</p><p>J&amp;J Coastal Complete provides maintenance, repairs and diagnostics for boats and jet skis on the Pinellas County Gulf coast, from Madeira Beach to the surrounding beach towns.</p>
       <h3>What's included</h3>
-      <ul class="ticks"><li>Boats and jet skis</li><li>Old fuel drainage, spark plugs, injectors and fuel lines</li><li>Jet pumps</li><li>Full tune-ups out of storage</li><li>Free quotes</li><li>Maintenance, repairs and diagnostics</li><li>Service at your dock, marina or driveway</li><li>Honest read on what is wrong before work starts</li><li>Estimate before work starts</li></ul>
+      <ul class="ticks"><li>Boats and jet skis</li><li>Old fuel drainage, spark plugs, injectors and fuel lines</li><li>Jet pumps</li><li>Full tune-ups out of storage</li><li>Free estimates</li><li>Maintenance, repairs and diagnostics</li><li>Service at your dock, marina or driveway</li><li>Honest read on what is wrong before work starts</li><li>Estimate before work starts</li></ul>
     </div>
     <aside class="side">
       <h3>How it works</h3>
@@ -541,7 +680,7 @@
 <section class="blk alt" aria-labelledby="list-title">
   <div class="inner">
     <div class="head"><p class="eyebrow">Out of storage and on the water</p><h2 id="list-title">Boat &amp; jet ski services</h2></div>
-    <div class="menus"><div class="menu"><h3><a href="/services/boat-jet-ski-mechanic/">Boats &amp; jet skis</a></h3><p class="sub">At your dock, marina or driveway. Free quotes.</p><ul><li><a href="/services/boat-jet-ski-mechanic/">Boat &amp; jet ski mechanic</a></li><li><a href="/services/boat-jet-ski-storage-tune-up/">Out-of-Storage Tune-Ups</a></li><li><a href="/services/jet-ski-jet-pump-repair/">Jet Pumps &amp; Jet Ski Repair</a></li></ul></div></div>
+    <div class="menus"><div class="menu"><h3><a href="/services/boat-jet-ski-mechanic/">Boats &amp; jet skis</a></h3><p class="sub">At your dock, marina or driveway. Free estimates.</p><ul><li><a href="/services/boat-jet-ski-mechanic/">Boat &amp; jet ski mechanic</a></li><li><a href="/services/boat-jet-ski-storage-tune-up/">Out-of-Storage Tune-Ups</a></li><li><a href="/services/jet-ski-jet-pump-repair/">Jet Pumps &amp; Jet Ski Repair</a></li></ul></div></div>
   </div>
 </section>
 <section class="blk alt">
@@ -592,7 +731,7 @@
         <p>Handyman and mobile mechanic service in Madeira Beach, Florida, serving Pinellas County.</p>
         <p><a href="tel:+17272835676">727-283-5676</a></p>
       </div>
-      <div><h2 class="fh">Services</h2><ul><li><a href="/services/handyman/">Handyman Services</a></li><li><a href="/services/mobile-mechanic/">Mobile Mechanic for Cars &amp; Trucks</a></li><li><a href="/services/boat-jet-ski-mechanic/">Mobile Boat &amp; Jet Ski Mechanic</a></li><li><a href="/services/junk-removal/">Junk Haul &amp; Removal</a></li><li><a href="/services/dump-trailer-rental/">Dump Trailer Rentals</a></li><li><a href="/services/cleaning/">Cleaning Services</a></li><li><a href="/services/storm-fema-restoration/">Storm Damage &amp; FEMA Restoration</a></li><li><a href="/prices/">Mechanic Prices</a></li><li><a href="/work/">See Our Work</a></li></ul></div>
+      <div><h2 class="fh">Services</h2><ul><li><a href="/services/handyman/">Handyman Services</a></li><li><a href="/services/mobile-mechanic/">Mobile Mechanic for Cars &amp; Trucks</a></li><li><a href="/services/boat-jet-ski-mechanic/">Mobile Boat &amp; Jet Ski Mechanic</a></li><li><a href="/services/junk-removal/">Junk Haul &amp; Removal</a></li><li><a href="/services/dump-trailer-rental/">Dump Trailer Rentals</a></li><li><a href="/services/cleaning/">Cleaning Services</a></li><li><a href="/services/storm-fema-restoration/">Storm Damage &amp; FEMA Restoration</a></li><li><a href="/emergency/">Emergency Roadside &amp; Repair</a></li><li><a href="/prices/">Mechanic Prices</a></li><li><a href="/work/">See Our Work</a></li></ul></div>
       <div><h2 class="fh">Service areas</h2><ul class="two"><li><a href="/areas/madeira-beach/">Madeira Beach</a></li><li><a href="/areas/treasure-island/">Treasure Island</a></li><li><a href="/areas/st-pete-beach/">St. Pete Beach</a></li><li><a href="/areas/st-petersburg/">St. Petersburg</a></li><li><a href="/areas/redington-shores/">Redington Shores</a></li><li><a href="/areas/redington-beach/">Redington Beach</a></li><li><a href="/areas/north-redington-beach/">North Redington Beach</a></li><li><a href="/areas/indian-rocks-beach/">Indian Rocks Beach</a></li><li><a href="/areas/indian-shores/">Indian Shores</a></li><li><a href="/areas/belleair-beach/">Belleair Beach</a></li><li><a href="/areas/seminole/">Seminole</a></li><li><a href="/areas/largo/">Largo</a></li><li><a href="/areas/pinellas-park/">Pinellas Park</a></li><li><a href="/areas/clearwater/">Clearwater</a></li></ul></div>
     </div>
     <div class="fbase">
@@ -604,6 +743,7 @@
 <div class="callbar">
   <a class="btn solid sm" href="tel:+17272835676">Call</a>
   <a class="btn sm" href="sms:+17272835676">Text photos</a>
+  <a class="btn emerg sm" href="/emergency/">Emergency</a>
 </div>
 <script>
 function jjQuote(e){
