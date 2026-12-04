@@ -388,3 +388,7 @@ dialog.lightbox .x { position: fixed; top: 14px; right: 14px; }
 .lbnav:hover, .lbnav:focus-visible { background: #9fd3dc; color: #0a3f49; }
 .lbnav.prev { left: 10px; } .lbnav.next { right: 10px; }
 @media (prefers-reduced-motion: reduce) { .gcard img { transition: none; } }
+/* keep the whole figure: natural size, anchored to the top, fading into the circle */
+.facemark picture { inset: 0 auto auto 50%; transform: translateX(-50%); width: 118%; max-width: 680px; }
+.facemark img { height: auto; object-fit: initial; }
+@media (max-width: 880px) { .facemark picture { width: 100%; } }
