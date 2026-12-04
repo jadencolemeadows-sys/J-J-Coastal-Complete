@@ -504,3 +504,5 @@ nav .btn.emerg { display: inline-flex; }
   .jaymark .jayfig .yrs b { font-size: 26px; }
   .jaymark .jayfig .yrs span { font-size: 11px; line-height: 1.25; }
 }
+.jaymark::before { width: min(100%, 520px); }
+@media (max-width: 880px) { .jaymark::before { width: 96%; } }
