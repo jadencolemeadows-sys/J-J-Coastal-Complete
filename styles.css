@@ -542,3 +542,8 @@ nav .nl { display: contents; }
   nav .nl::-webkit-scrollbar { display: none; }
   nav a.l { display: inline-block; font-size: 15px; padding: 6px 0; }
 }
+@media (min-width: 881px) {
+  .bar { column-gap: 20px; }
+  nav { column-gap: 14px; }
+  nav a.l { letter-spacing: 0.07em; }
+}
