@@ -515,3 +515,14 @@ nav .btn.emerg { display: inline-flex; }
 }
 /* phone gallery: two across */
 @media (max-width: 640px) { .gallery, .gallery.plain { grid-template-columns: repeat(2, 1fr); gap: 8px; } .gallery figcaption { font-size: 14px; padding: 8px 10px; } }
+/* hero photo v4: his own cutout, shown whole, nothing over him */
+.jaymark { overflow: visible; }
+.jaymark::before { bottom: 0; }
+.jaymark .jayfig { width: min(100%, 400px); display: flex; flex-direction: column; align-items: stretch; }
+.jaymark .jayfig picture { width: 100%; }
+.jaymark .jayfig img { width: 100%; height: auto; -webkit-mask: none; mask: none; clip-path: none; border-radius: 0; }
+.jaymark .jayfig .yrs { position: relative; left: auto; right: auto; top: auto; bottom: auto; max-width: none; margin: 0; padding: 12px 16px; justify-content: center; }
+@media (max-width: 880px) {
+  .jaymark .jayfig { width: 78%; }
+  .jaymark .jayfig .yrs { left: auto; right: auto; top: auto; bottom: auto; max-width: none; padding: 8px 12px; }
+}
