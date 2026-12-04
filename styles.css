@@ -432,3 +432,4 @@ nav .btn.emerg { display: inline-flex; }
   nav .btn.emerg { min-height: 40px; padding: 0 14px; font-size: 16px; }
   .callbar .btn { padding: 0 8px; }
 }
+@media (min-width: 881px) { nav { gap: 4px 22px; } .hero.v2 .cta .btn { padding-left: 22px; padding-right: 22px; } }
