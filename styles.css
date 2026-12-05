@@ -547,3 +547,22 @@ nav .nl { display: contents; }
   nav { column-gap: 14px; }
   nav a.l { letter-spacing: 0.07em; }
 }
+
+/* guides */
+.byline { font-size: 17px; }
+.byline a { color: inherit; font-weight: 600; }
+.guide .quick { background: #9fd3dc; color: #0a3f49; padding: 22px 24px; margin: 0 0 32px; max-width: 720px; }
+.guide .quick .qh { font-size: 22px; margin: 0 0 8px; color: #0a5c6b; }
+.guide .quick .qh::after { display: none; }
+.guide .quick p { margin: 0; font-size: 18px; }
+.guide h2 { margin-top: 36px; }
+.guide ol.num { max-width: 720px; }
+.side ul.sidelinks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.side ul.sidelinks a { font-weight: 600; }
+.gcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
+.gcard { display: flex; flex-direction: column; gap: 10px; border: 2px solid var(--ink); background: #fff; padding: 24px; text-decoration: none; color: var(--ink); }
+.gcard:hover, .gcard:focus-visible { border-color: #0a5c6b; }
+.gcard .tag { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #0a5c6b; font-size: 15px; }
+.gcard .t { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 22px; line-height: 1.2; text-transform: uppercase; }
+.gcard .d { font-size: 16px; color: var(--muted); }
+.gcard .more { margin-top: auto; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #0a5c6b; }
