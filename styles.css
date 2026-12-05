@@ -559,10 +559,10 @@ nav .nl { display: contents; }
 .guide ol.num { max-width: 720px; }
 .side ul.sidelinks { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 .side ul.sidelinks a { font-weight: 600; }
-.gcards { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
-.gcard { display: flex; flex-direction: column; gap: 10px; border: 2px solid var(--ink); background: #fff; padding: 24px; text-decoration: none; color: var(--ink); }
-.gcard:hover, .gcard:focus-visible { border-color: #0a5c6b; }
-.gcard .tag { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #0a5c6b; font-size: 15px; }
-.gcard .t { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 22px; line-height: 1.2; text-transform: uppercase; }
-.gcard .d { font-size: 16px; color: var(--muted); }
-.gcard .more { margin-top: auto; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #0a5c6b; }
+.guidegrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px; }
+.guidecard { display: flex; flex-direction: column; gap: 10px; border: 2px solid var(--ink); background: #fff; padding: 24px; text-decoration: none; color: var(--ink); }
+.guidecard:hover, .guidecard:focus-visible { border-color: #0a5c6b; }
+.guidecard .tag { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: #0a5c6b; font-size: 15px; }
+.guidecard .t { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 22px; line-height: 1.2; text-transform: uppercase; }
+.guidecard .d { font-size: 16px; color: var(--muted); }
+.guidecard .more { margin-top: auto; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #0a5c6b; }
