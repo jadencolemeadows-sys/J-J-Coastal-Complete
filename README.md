@@ -29,3 +29,11 @@ The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-comp
 
 - `robots.txt` lets search engines crawl every page and points them to the sitemap.
 - `sitemap.xml` lists every page at https://jjcoastalcomplete.pro. When a page is added, add it here too.
+
+## AI search (ChatGPT, Google AI answers, Perplexity, Claude, Copilot)
+
+- `llms.txt` is a short plain-text guide to the business for AI tools: key facts, prices, hours, service areas and a link to every page.
+- `llms-full.txt` is the same guide plus every page's questions and answers.
+- Both are built from the pages themselves. After adding or changing pages, rebuild them with `python3 build_llms.py .` (script kept in the project files under `website-scripts/`).
+- `robots.txt` names the main AI crawlers and lets all of them in.
+- The long hex-named `.txt` file at the root is the IndexNow key. It lets the site tell Bing (which feeds ChatGPT search and Copilot) about new or changed pages. Don't delete or rename it.
