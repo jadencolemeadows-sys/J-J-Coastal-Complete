@@ -34,6 +34,7 @@ The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-comp
 
 - `llms.txt` is a short plain-text guide to the business for AI tools: key facts, prices, hours, service areas and a link to every page.
 - `llms-full.txt` is the same guide plus every page's questions and answers.
-- Both are built from the pages themselves. After adding or changing pages, rebuild them with `python3 build_llms.py .` (script kept in the project files under `website-scripts/`).
+- Both are built from the pages themselves. After adding or changing pages, rebuild them with `python3 build_llms.py .` (scripts kept in the project files under `website-scripts/`).
+- Every service, area and home page has a questions-and-answers section, and the same questions are in each page's FAQ schema. `more_faqs.py` adds the standard ones (come to me, price, areas, hours, emergencies, who does the work) to any new page.
 - `robots.txt` names the main AI crawlers and lets all of them in.
 - The long hex-named `.txt` file at the root is the IndexNow key. It lets the site tell Bing (which feeds ChatGPT search and Copilot) about new or changed pages. Don't delete or rename it.
