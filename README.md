@@ -38,3 +38,13 @@ The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-comp
 - Every service, area and home page has a questions-and-answers section, and the same questions are in each page's FAQ schema. `more_faqs.py` adds the standard ones (come to me, price, areas, hours, emergencies, who does the work) to any new page.
 - `robots.txt` names the main AI crawlers and lets all of them in.
 - The long hex-named `.txt` file at the root is the IndexNow key. It lets the site tell Bing (which feeds ChatGPT search and Copilot) about new or changed pages. Don't delete or rename it.
+
+## App
+
+The site installs as an app on phones and computers (a "progressive web app"). There is no App Store listing; people add it from the website.
+
+- `manifest.webmanifest`: the app's name, colors, icons and shortcuts (Emergency, Prices, Contact).
+- `assets/app/`: app icons built from the J&J logo. `favicon.ico` and `apple-touch-icon.png` sit at the root.
+- `sw.js`: keeps pages a visitor has opened available offline and shows `/offline/` (with the phone number) otherwise. Change `VERSION` in it to clear every phone's saved copies. If `styles.css?v=` changes, update the same line in `PRECACHE`.
+- `app.js`: registers `sw.js` and shows a small "Get the app" tip on phones once; closing it hides it for 45 days.
+- `/app/`: install steps for iPhone, Android and computers. Linked from every page's footer. Share `jjcoastalcomplete.pro/app/` with customers.
