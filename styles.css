@@ -566,3 +566,17 @@ nav .nl { display: contents; }
 .guidecard .t { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 22px; line-height: 1.2; text-transform: uppercase; }
 .guidecard .d { font-size: 16px; color: var(--muted); }
 .guidecard .more { margin-top: auto; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #0a5c6b; }
+
+/* app: install tip and the Get the app page */
+.apptip { position: fixed; left: 12px; right: 12px; bottom: calc(74px + env(safe-area-inset-bottom)); z-index: 31; display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 12px; background: var(--dark); color: #fff; border-left: 5px solid #9fd3dc; box-shadow: 0 10px 30px rgba(0,0,0,0.25); }
+.apptip img { width: 40px; height: 40px; border-radius: 9px; flex: none; }
+.apptip .t { flex: 1; display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.apptip .t b { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 18px; letter-spacing: 0.04em; text-transform: uppercase; }
+.apptip .t small { font-size: 14px; color: #eef0f1; }
+.apptip .btn { flex: none; }
+.apptip .x { flex: none; width: 36px; height: 36px; border: 0; background: transparent; color: #fff; font-size: 26px; line-height: 1; cursor: pointer; }
+.apptip .x:focus-visible { outline: 3px solid #9fd3dc; }
+.appinstall { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; margin-bottom: 48px; }
+.appinstall p { margin: 0; max-width: 520px; }
+.appdone { font-size: 20px; margin: 0 0 40px; }
+html.is-app .getapp, html.is-app .apptip { display: none; }

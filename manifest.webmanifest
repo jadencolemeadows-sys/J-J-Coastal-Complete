@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "J&J Coastal Complete",
+  "short_name": "J&J Coastal",
+  "description": "Handyman repairs and a mobile mechanic for cars, trucks, boats and jet skis in Madeira Beach and Pinellas County, FL. Call or text 727-283-5676.",
+  "lang": "en-US",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#5B6066",
+  "theme_color": "#5B6066",
+  "categories": ["business", "lifestyle"],
+  "icons": [
+    { "src": "/assets/app/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/app/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/assets/app/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/assets/app/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "Emergency help", "short_name": "Emergency", "url": "/emergency/", "icons": [{ "src": "/assets/app/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Prices and free quotes", "short_name": "Prices", "url": "/prices/", "icons": [{ "src": "/assets/app/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Contact J&J Coastal", "short_name": "Contact", "url": "/contact/", "icons": [{ "src": "/assets/app/icon-192.png", "sizes": "192x192" }] }
+  ]
+}
