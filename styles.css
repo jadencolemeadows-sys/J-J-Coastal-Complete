@@ -736,7 +736,7 @@ header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
 .plan ul.ticks li { margin: 4px 0; }
 .plan .btn { margin-top: auto; text-align: center; }
 .pnote { margin-top: 18px; font-size: 15px; opacity: 0.8; }
-.simplehome .pick.plan { grid-column: 1 / -1; display: grid; grid-template-columns: 150px 1fr auto; align-items: center; padding: 0 18px 0 0; border-top: 0; box-shadow: none; background: inherit; }
+.simplehome .pick.plan { grid-column: 1 / -1; display: grid; grid-template-columns: 150px 1fr auto; align-items: center; padding: 0 18px 0 0; }
 .simplehome .pick.plan .pi { height: 100%; aspect-ratio: auto; min-height: 96px; }
 .simplehome .pick.plan .pt { padding: 12px 18px; }
 .simplehome .pick.plan .go { padding: 0; }
