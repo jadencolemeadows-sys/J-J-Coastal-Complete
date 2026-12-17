@@ -37,7 +37,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600&display=swap">
-<link rel="stylesheet" href="/styles.css?v=14">
+<link rel="stylesheet" href="/styles.css?v=15">
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -889,17 +889,19 @@
 <header class="site">
   <div class="bar">
     <a href="/" aria-label="J&amp;J Coastal Complete, home"><span class="wordmark">J&amp;J<small>Coastal Complete</small></span></a>
-    <nav aria-label="Main">
-      <span class="nl"><a class="l" href="/services/handyman/">Handyman</a>
-      <a class="l" href="/services/millwright-industrial-installs/">Industrial</a>
-      <a class="l" href="/services/mobile-mechanic/">Auto &amp; Marine</a>
-      <a class="l" href="/prices/">Prices</a>
-      <a class="l" href="/work/">Our Work</a>
-      <a class="l" href="/areas/">Service Areas</a>
-      <a class="l" href="/about/">About</a></span>
-      <a class="btn emerg sm" href="/emergency/">Emergency</a>
-      <a class="btn light solid sm" href="tel:+17272835676">Call 727-283-5676</a>
-    </nav>
+    <details class="menu">
+      <summary aria-label="Menu"><span class="burger" aria-hidden="true"></span><span class="mt">Menu</span></summary>
+      <nav class="mainnav" aria-label="Main">
+        <a class="l" href="/services/handyman/">Handyman</a>
+        <a class="l" href="/services/millwright-industrial-installs/">Industrial</a>
+        <a class="l" href="/services/mobile-mechanic/">Auto &amp; Marine</a>
+        <a class="l" href="/prices/">Prices</a>
+        <a class="l" href="/work/">Our Work</a>
+        <a class="l" href="/areas/">Service Areas</a>
+        <a class="l" href="/about/">About</a>
+        <span class="mreach"><a class="btn light solid sm" href="tel:+17272835676">Call 727-283-5676</a><a class="btn light sm" href="sms:+17272835676">Text photos</a><a class="btn emerg sm" href="/emergency/">Emergency help</a></span>
+      </nav>
+    </details>
   </div>
 </header>
 <main id="top">
@@ -993,7 +995,6 @@
 <div class="callbar">
   <a class="btn solid sm" href="tel:+17272835676">Call</a>
   <a class="btn sm" href="sms:+17272835676">Text photos</a>
-  <a class="btn emerg sm" href="/emergency/">Emergency</a>
 </div>
 <script>
 function jjQuote(e){
@@ -1014,5 +1015,6 @@ function jjCopy(){
 }
 </script>
 <script>if('serviceWorker' in navigator){addEventListener('load',function(){navigator.serviceWorker.register('/sw.js').catch(function(){})})}</script>
+<script>(function(){var d=document.querySelector('details.menu');if(!d)return;document.addEventListener('click',function(e){if(d.open&&!d.contains(e.target))d.open=false});document.addEventListener('keydown',function(e){if(e.key==='Escape'&&d.open){d.open=false;d.querySelector('summary').focus()}});d.addEventListener('click',function(e){if(e.target.closest('a'))d.open=false})})();</script>
 </body>
 </html>

@@ -666,3 +666,58 @@ table.rates td.amt small { font-family: "Barlow Condensed", "Arial Narrow", sans
   .band .bnum { font-size: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .pick, .mosaic img { transition: none; } }
+
+/* phone cleanup (Dec 17) */
+/* top bar: logo and one Menu button; every link sits in the drop-down */
+header.site .bar { flex-wrap: nowrap; gap: 12px; }
+details.menu { position: relative; margin-left: auto; }
+details.menu > summary { list-style: none; display: inline-flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; cursor: pointer; color: #fff; border: 1px solid rgba(255,255,255,0.4); border-radius: 4px; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 18px; letter-spacing: 0.12em; text-transform: uppercase; user-select: none; }
+details.menu > summary::-webkit-details-marker { display: none; }
+details.menu > summary:hover, details.menu[open] > summary { background: rgba(255,255,255,0.1); }
+details.menu > summary:focus-visible { outline: 3px solid #9fd3dc; outline-offset: 2px; }
+.burger, .burger::before, .burger::after { display: block; width: 22px; height: 2px; background: #fff; transition: transform .2s ease, background .2s ease; }
+.burger { position: relative; }
+.burger::before, .burger::after { content: ""; position: absolute; left: 0; }
+.burger::before { top: -7px; } .burger::after { top: 7px; }
+details.menu[open] .burger { background: transparent; }
+details.menu[open] .burger::before { top: 0; transform: rotate(45deg); }
+details.menu[open] .burger::after { top: 0; transform: rotate(-45deg); }
+header.site details.menu nav.mainnav { position: absolute; right: 0; top: calc(100% + 12px); width: min(330px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 0; padding: 6px 0 16px; background: var(--dark); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 20px 44px rgba(0,0,0,0.4); max-height: calc(100vh - 100px); overflow-y: auto; }
+header.site nav.mainnav a.l { display: block; width: auto; padding: 14px 22px; font-size: 19px; letter-spacing: 0.08em; border-bottom: 1px solid rgba(255,255,255,0.08); }
+header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
+.mreach { display: flex; flex-direction: column; gap: 8px; padding: 16px 22px 0; }
+.mreach .btn { width: 100%; justify-content: center; }
+
+/* home: a simple choice of the three services */
+.simplehome .lhero .inner { min-height: min(80vh, 760px); }
+.simplehome .picks { gap: 16px; }
+.simplehome .pick { padding: 0; gap: 0; overflow: hidden; }
+.simplehome .pick .pi { display: block; width: 100%; aspect-ratio: 16 / 10; height: auto; object-fit: cover; }
+.simplehome .pick .pt { display: flex; flex-direction: column; gap: 6px; padding: 14px 18px 4px; }
+.simplehome .pick .go { padding: 8px 18px 16px; }
+@media (max-width: 900px) {
+  .simplehome .pick { display: grid; grid-template-columns: 92px 1fr auto; grid-template-areas: none; align-items: center; column-gap: 14px; padding: 0 16px 0 0; min-height: 92px; }
+  .simplehome .pick .pi { width: 92px; height: 92px; aspect-ratio: 1; }
+  .simplehome .pick .pt { padding: 10px 0; gap: 3px; }
+  .simplehome .pick .n { display: none; }
+  .simplehome .pick b { font-size: 19px; }
+  .simplehome .pick .s { font-size: 14px; }
+  .simplehome .pick .go { padding: 0; }
+  .simplehome .lhero .copy { padding-bottom: 28px; }
+  .simplehome .lhero .lead { display: block; font-size: 16px; margin: -4px 0 0; }
+}
+
+/* lighter pages on phones */
+@media (max-width: 700px) {
+  header.site .bar { padding-top: 8px; padding-bottom: 8px; }
+  .bar img, .wordmark { max-height: 48px; }
+  details.menu > summary { min-height: 44px; padding: 0 14px; font-size: 17px; }
+  section.blk { padding: 44px var(--gutter); }
+  .exp { padding-top: 36px; padding-bottom: 36px; }
+  .pagehero { padding-top: 28px; padding-bottom: 32px; }
+  .pagehero .lead { font-size: 17px; }
+  .gallery.linked figure:nth-child(n+7), .wstrip a:nth-child(n+5) { display: none; }
+  .clips { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .clips figcaption { font-size: 13px; padding: 8px; }
+  .faq details, details.q { margin-bottom: 0; }
+}
