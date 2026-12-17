@@ -724,3 +724,27 @@ header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
   .clips figcaption { font-size: 13px; padding: 8px; }
   .faq details, details.q { margin-bottom: 0; }
 }
+
+/* plans (Dec 17) */
+.plans { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; align-items: stretch; }
+.plan { display: flex; flex-direction: column; gap: 8px; padding: 24px 22px 22px; background: #fff; border: 1px solid rgba(0,0,0,0.12); border-top: 5px solid var(--accent, #9fd3de); box-shadow: 0 8px 22px rgba(0,0,0,0.06); scroll-margin-top: 110px; }
+.plan h2 { font-size: 26px; line-height: 1.1; margin: 0; }
+.plan .pprice { font-weight: 600; font-size: 18px; margin: 0; }
+.plan p { margin: 0; }
+.plan .plead { font-weight: 600; margin-top: 6px; }
+.plan ul.ticks { margin: 0 0 10px; }
+.plan ul.ticks li { margin: 4px 0; }
+.plan .btn { margin-top: auto; text-align: center; }
+.pnote { margin-top: 18px; font-size: 15px; opacity: 0.8; }
+.simplehome .pick.plan { grid-column: 1 / -1; display: grid; grid-template-columns: 150px 1fr auto; align-items: center; padding: 0 18px 0 0; border-top: 0; box-shadow: none; background: inherit; }
+.simplehome .pick.plan .pi { height: 100%; aspect-ratio: auto; min-height: 96px; }
+.simplehome .pick.plan .pt { padding: 12px 18px; }
+.simplehome .pick.plan .go { padding: 0; }
+@media (max-width: 900px) {
+  .plans { grid-template-columns: 1fr; gap: 14px; }
+  .plan { padding: 20px 18px; }
+  .plan h2 { font-size: 23px; }
+  .simplehome .pick.plan { grid-template-columns: 92px 1fr auto; padding: 0 16px 0 0; }
+  .simplehome .pick.plan .pi { width: 92px; min-height: 92px; }
+  .simplehome .pick.plan .pt { padding: 10px 0; }
+}
