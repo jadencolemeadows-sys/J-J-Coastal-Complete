@@ -683,10 +683,10 @@ details.menu > summary:focus-visible { outline: 3px solid #9fd3dc; outline-offse
 details.menu[open] .burger { background: transparent; }
 details.menu[open] .burger::before { top: 0; transform: rotate(45deg); }
 details.menu[open] .burger::after { top: 0; transform: rotate(-45deg); }
-header.site details.menu nav.mainnav { position: absolute; right: 0; top: calc(100% + 12px); width: min(330px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 0; padding: 6px 0 16px; background: var(--dark); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 20px 44px rgba(0,0,0,0.4); max-height: calc(100vh - 100px); overflow-y: auto; }
+header.site details.menu nav.mainnav { position: absolute; right: 0; top: calc(100% + 12px); width: min(330px, calc(100vw - 24px)); display: flex; flex-direction: column; align-items: stretch; text-align: left; gap: 0; padding: 6px 0 16px; background: var(--dark); border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 20px 44px rgba(0,0,0,0.4); max-height: calc(100vh - 100px); overflow-y: auto; }
 header.site nav.mainnav a.l { display: block; width: auto; padding: 14px 22px; font-size: 19px; letter-spacing: 0.08em; border-bottom: 1px solid rgba(255,255,255,0.08); }
 header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
-.mreach { display: flex; flex-direction: column; gap: 8px; padding: 16px 22px 0; }
+.mreach { display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 16px 22px 0; }
 .mreach .btn { width: 100%; justify-content: center; }
 
 /* home: a simple choice of the three services */
