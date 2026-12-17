@@ -19,7 +19,7 @@
   <url><loc>https://jjcoastalcomplete.pro/areas/st-petersburg/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/areas/treasure-island/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/services/cleaning/</loc><lastmod>2026-12-04</lastmod></url>
-  <url><loc>https://jjcoastalcomplete.pro/services/handyman/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://jjcoastalcomplete.pro/services/handyman/</loc><lastmod>2026-12-17</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/services/junk-removal/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/services/mobile-mechanic/</loc><lastmod>2026-12-17</lastmod></url>
   <url>
@@ -291,6 +291,38 @@
   <url><loc>https://jjcoastalcomplete.pro/work/industrial/</loc><lastmod>2026-12-17</lastmod></url>
   <url>
     <loc>https://jjcoastalcomplete.pro/request/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/st-petersburg/industrial-mechanic/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/clearwater/industrial-mechanic/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/largo/industrial-mechanic/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/pinellas-park/industrial-mechanic/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/clearwater/handyman/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/pinellas-park/handyman/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/treasure-island/mobile-mechanic/</loc>
+    <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/areas/st-pete-beach/mobile-mechanic/</loc>
     <lastmod>2026-12-17</lastmod>
   </url>
 </urlset>
