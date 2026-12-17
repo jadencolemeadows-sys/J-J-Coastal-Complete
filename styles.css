@@ -566,3 +566,103 @@ nav .nl { display: contents; }
 .guidecard .t { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 22px; line-height: 1.2; text-transform: uppercase; }
 .guidecard .d { font-size: 16px; color: var(--muted); }
 .guidecard .more { margin-top: auto; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: #0a5c6b; }
+
+/* ---- industrial focus (Dec 17, 2026): landing hero, service picker, service bands, rates, clips ---- */
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.lhero { position: relative; isolation: isolate; overflow: hidden; color: #fff; background: #2b2f33; padding: 40px var(--gutter) 0; }
+.lhero .bg { position: absolute; inset: 0; z-index: -2; }
+.lhero .bg img { width: 100%; height: 100%; object-fit: cover; object-position: 62% 60%; }
+.lhero::before { content: ""; position: absolute; inset: 0; z-index: -1; background: linear-gradient(90deg, rgba(34,38,42,0.95) 0%, rgba(34,38,42,0.86) 40%, rgba(34,38,42,0.35) 72%, rgba(34,38,42,0.15) 100%), linear-gradient(0deg, rgba(34,38,42,0.9) 0%, rgba(34,38,42,0) 30%); }
+.lhero .inner { max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr); gap: 24px 40px; align-items: end; min-height: min(88vh, 860px); }
+.lhero .copy { display: flex; flex-direction: column; gap: 20px; padding: 32px 0 56px; align-self: center; }
+.lhero .eyebrow { color: #9fd3dc; }
+.lhero h1 { color: #fff; font-size: clamp(38px, 5.4vw, 80px); line-height: 0.98; }
+.lhero h1 .hl { display: block; color: #9fd3dc; }
+.lhero .lead { color: #e6ebed; font-size: clamp(18px, 1.5vw, 21px); max-width: 640px; }
+.lhero .cta { display: flex; flex-wrap: wrap; gap: 12px; }
+.picker h2 { color: #fff; font-size: clamp(22px, 2.1vw, 30px); margin: 6px 0 14px; }
+.picks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.pick { display: flex; flex-direction: column; gap: 6px; padding: 18px 18px 16px; min-height: 172px; color: #fff; text-decoration: none; background: rgba(255,255,255,0.08); border: 2px solid rgba(159,211,220,0.5); border-top: 6px solid #9fd3dc; -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: background .2s ease, transform .2s ease, border-color .2s ease; }
+.pick:hover, .pick:focus-visible { background: #0a5c6b; border-color: #9fd3dc; color: #fff; transform: translateY(-3px); }
+.pick .n { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 15px; letter-spacing: 0.16em; color: #9fd3dc; }
+.pick b { font-family: "Oswald", "Arial Narrow", sans-serif; font-weight: 600; font-size: 22px; line-height: 1.1; text-transform: uppercase; }
+.pick .s { font-size: 15px; line-height: 1.35; color: #d8e1e4; }
+.pick .go { margin-top: auto; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 16px; letter-spacing: 0.12em; text-transform: uppercase; color: #9fd3dc; }
+.lhero .fig { position: relative; align-self: end; display: flex; justify-content: center; }
+.lhero .fig img { width: min(100%, 470px); filter: drop-shadow(0 20px 40px rgba(0,0,0,0.6)); }
+.lhero .fig .yrs { position: absolute; left: 0; bottom: 48px; background: #fff; border-left: 6px solid #0a5c6b; padding: 12px 16px; display: flex; align-items: center; gap: 12px; max-width: 260px; box-shadow: 0 10px 30px rgba(0,0,0,0.3); }
+.lhero .fig .yrs b { font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 42px; line-height: 1; color: #0a5c6b; }
+.lhero .fig .yrs span { font-size: 14px; line-height: 1.3; color: #3c4146; }
+
+/* big service bands on the home page */
+.band { padding: 96px var(--gutter); }
+.band .inner { max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 56px; align-items: center; }
+.band.rev .media { order: 2; }
+.band.dark { background: #2b2f33; color: #e6ebed; }
+.band.dark h2, .band.dark .ticks li { color: #fff; }
+.band.dark .eyebrow { color: #9fd3dc; }
+.band.soft { background: var(--bg-soft); border-top: 1px solid var(--line); }
+.band .txt { display: flex; flex-direction: column; gap: 16px; }
+.band h2 { font-size: clamp(32px, 3.6vw, 52px); line-height: 1.02; }
+.band h2::after { content: ""; display: block; width: 72px; height: 6px; background: #9fd3dc; margin-top: 14px; }
+.band .bnum { font-family: "Oswald", "Arial Narrow", sans-serif; font-weight: 700; font-size: 64px; line-height: 0.9; color: #9fd3dc; opacity: 0.9; }
+.band .cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
+.mosaic { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: 180px; gap: 8px; }
+.mosaic > :first-child { grid-column: span 2; grid-row: span 2; }
+.mosaic a { display: block; overflow: hidden; background: #1f2326; }
+.mosaic img, .mosaic video { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .4s ease; }
+.mosaic a:hover img { transform: scale(1.05); }
+.ratemini { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ratemini div { border-left: 5px solid #9fd3dc; padding: 6px 12px; background: rgba(255,255,255,0.06); }
+.ratemini b { display: block; font-family: "Oswald", "Arial Narrow", sans-serif; font-size: 30px; line-height: 1.05; color: #9fd3dc; }
+.ratemini b small { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 16px; margin-left: 4px; color: #d8e1e4; }
+.ratemini span { font-size: 15px; color: #d8e1e4; }
+
+/* industrial page */
+.pagehero.ind { background: linear-gradient(90deg, rgba(34,38,42,0.95) 0%, rgba(34,38,42,0.8) 55%, rgba(34,38,42,0.45) 100%), url("/assets/work/hero-silo-lift-900.jpg") 70% 60% / cover no-repeat #2b2f33; border-bottom: 0; padding-top: 64px; padding-bottom: 72px; }
+.pagehero.ind h1 { color: #fff; }
+.pagehero.ind .lead { color: #e6ebed; }
+.pagehero.ind .eyebrow { color: #9fd3dc; }
+.pagehero.ind .crumbs, .pagehero.ind .crumbs a { color: #c9d3d7; }
+table.rates { width: 100%; max-width: 640px; border-collapse: collapse; margin: 8px 0 16px; background: #fff; border-top: 6px solid #0a5c6b; box-shadow: 0 6px 18px rgba(10,63,73,0.1); }
+table.rates th, table.rates td { padding: 14px 18px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: baseline; }
+table.rates th { font-weight: 600; color: var(--ink); }
+table.rates td.amt { text-align: right; white-space: nowrap; font-family: "Oswald", "Arial Narrow", sans-serif; font-weight: 600; font-size: 28px; color: #0a5c6b; }
+table.rates td.amt small { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-size: 16px; color: var(--muted); margin-left: 2px; }
+.creds { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px; }
+.cred { background: #fff; border-left: 6px solid #0a5c6b; padding: 20px 22px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); }
+.cred b { font-family: "Oswald", "Arial Narrow", sans-serif; font-weight: 600; font-size: 22px; line-height: 1.1; text-transform: uppercase; color: var(--ink); }
+.cred span { font-size: 16px; color: var(--muted); }
+.clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin-bottom: 28px; }
+.clips figure { margin: 0; background: #1f2326; }
+.clips video { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; display: block; }
+.clips figcaption { padding: 10px 12px; color: #fff; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 16px; letter-spacing: 0.06em; text-transform: uppercase; }
+.gallery.linked a { display: block; aspect-ratio: 1 / 1; overflow: hidden; }
+.gallery.linked a:hover img { transform: scale(1.04); }
+.exp { padding-top: 56px; padding-bottom: 56px; }
+.expbox { border-left: 6px solid #0a5c6b; background: #fff; padding: 28px 32px; max-width: 900px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 6px 18px rgba(0,0,0,0.06); }
+.expbox h2 { font-size: clamp(26px, 3vw, 38px); }
+
+@media (max-width: 900px) {
+  .lhero { padding-top: 20px; }
+  .lhero::before { background: linear-gradient(180deg, rgba(34,38,42,0.82) 0%, rgba(34,38,42,0.94) 100%); }
+  .lhero .inner { grid-template-columns: 1fr; min-height: 0; }
+  .lhero .copy { padding: 16px 0 32px; gap: 14px; }
+  .lhero h1 { font-size: clamp(30px, 8.4vw, 44px); }
+  .lhero .lead { display: none; }
+  .lhero .fig { display: none; }
+  .picker { order: 0; }
+  .picks { grid-template-columns: 1fr; gap: 10px; }
+  .pick { min-height: 0; padding: 16px 18px; display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "n b go" "n s go"; column-gap: 14px; row-gap: 2px; align-items: center; }
+  .pick .n { grid-area: n; font-size: 22px; font-family: "Oswald", "Arial Narrow", sans-serif; }
+  .pick b { grid-area: b; font-size: 21px; }
+  .pick .s { grid-area: s; font-size: 14px; }
+  .pick .go { grid-area: go; margin: 0; font-size: 24px; letter-spacing: 0; }
+  .pick .go { font-size: 0; } .pick .go::after { content: "\2192"; font-size: 26px; }
+  .band { padding: 64px var(--gutter); }
+  .band .inner { grid-template-columns: 1fr; gap: 28px; }
+  .band.rev .media { order: 0; }
+  .mosaic { grid-auto-rows: 110px; }
+  .band .bnum { font-size: 44px; }
+}
+@media (prefers-reduced-motion: reduce) { .pick, .mosaic img { transition: none; } }

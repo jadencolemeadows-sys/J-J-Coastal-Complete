@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://jjcoastalcomplete.pro/</loc><lastmod>2026-12-04</lastmod></url>
+  <url><loc>https://jjcoastalcomplete.pro/</loc><lastmod>2026-12-17</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/areas/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/contact/</loc><lastmod>2026-12-04</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/services/</loc><lastmod>2026-12-04</lastmod></url>
@@ -229,7 +229,7 @@
   </url>
   <url>
     <loc>https://jjcoastalcomplete.pro/services/millwright-industrial-installs/</loc>
-    <lastmod>2026-12-04</lastmod>
+    <lastmod>2026-12-17</lastmod>
   </url>
   <url>
     <loc>https://jjcoastalcomplete.pro/services/prop-hub-replacement/</loc>
@@ -293,4 +293,5 @@
   <url><loc>https://jjcoastalcomplete.pro/areas/st-pete-beach/handyman/</loc><lastmod>2026-12-05</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/areas/seminole/handyman/</loc><lastmod>2026-12-05</lastmod></url>
   <url><loc>https://jjcoastalcomplete.pro/areas/largo/handyman/</loc><lastmod>2026-12-05</lastmod></url>
+  <url><loc>https://jjcoastalcomplete.pro/work/industrial/</loc><lastmod>2026-12-17</lastmod></url>
 </urlset>
