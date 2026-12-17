@@ -143,7 +143,6 @@
     <lastmod>2026-12-04</lastmod>
   </url>
   <url>
-    <loc>https://jjcoastalcomplete.pro/services/drywall-repair/</loc>
     <lastmod>2026-12-04</lastmod>
   </url>
   <url>
@@ -211,7 +210,6 @@
     <lastmod>2026-12-04</lastmod>
   </url>
   <url>
-    <loc>https://jjcoastalcomplete.pro/services/drywall-texture-matching/</loc>
     <lastmod>2026-12-04</lastmod>
   </url>
   <url>
@@ -324,5 +322,10 @@
   <url>
     <loc>https://jjcoastalcomplete.pro/areas/st-pete-beach/mobile-mechanic/</loc>
     <lastmod>2026-12-17</lastmod>
+  </url>
+  <url>
+    <loc>https://jjcoastalcomplete.pro/services/maintenance-plans/</loc>
+    <changefreq>monthly</changefreq>
+    <priority>0.8</priority>
   </url>
 </urlset>
