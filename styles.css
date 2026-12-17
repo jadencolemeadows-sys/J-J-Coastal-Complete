@@ -670,9 +670,10 @@ table.rates td.amt small { font-family: "Barlow Condensed", "Arial Narrow", sans
 /* phone cleanup (Dec 17) */
 /* top bar: logo and one Menu button; every link sits in the drop-down */
 header.site .bar { flex-wrap: nowrap; gap: 12px; }
-details.menu { position: relative; margin-left: auto; }
-details.menu > summary { list-style: none; display: inline-flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; cursor: pointer; color: #fff; border: 1px solid rgba(255,255,255,0.4); border-radius: 4px; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 18px; letter-spacing: 0.12em; text-transform: uppercase; user-select: none; }
+header.site details.menu { position: relative; margin-left: auto; border: 0; background: none; }
+header.site details.menu > summary { position: relative; text-transform: uppercase; list-style: none; display: inline-flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; cursor: pointer; color: #fff; border: 1px solid rgba(255,255,255,0.4); border-radius: 4px; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 18px; letter-spacing: 0.12em; text-transform: uppercase; user-select: none; }
 details.menu > summary::-webkit-details-marker { display: none; }
+header.site details.menu > summary::after { content: none; display: none; }
 details.menu > summary:hover, details.menu[open] > summary { background: rgba(255,255,255,0.1); }
 details.menu > summary:focus-visible { outline: 3px solid #9fd3dc; outline-offset: 2px; }
 .burger, .burger::before, .burger::after { display: block; width: 22px; height: 2px; background: #fff; transition: transform .2s ease, background .2s ease; }
@@ -697,7 +698,9 @@ header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
 .simplehome .pick .go { padding: 8px 18px 16px; }
 @media (max-width: 900px) {
   .simplehome .pick { display: grid; grid-template-columns: 92px 1fr auto; grid-template-areas: none; align-items: center; column-gap: 14px; padding: 0 16px 0 0; min-height: 92px; }
-  .simplehome .pick .pi { width: 92px; height: 92px; aspect-ratio: 1; }
+  .simplehome .pick .pi { width: 92px; height: 100%; min-height: 92px; aspect-ratio: auto; grid-area: auto; }
+  .simplehome .pick .pt, .simplehome .pick .go { grid-area: auto; }
+  .simplehome .pick { grid-template-rows: auto; }
   .simplehome .pick .pt { padding: 10px 0; gap: 3px; }
   .simplehome .pick .n { display: none; }
   .simplehome .pick b { font-size: 19px; }
@@ -711,7 +714,7 @@ header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
 @media (max-width: 700px) {
   header.site .bar { padding-top: 8px; padding-bottom: 8px; }
   .bar img, .wordmark { max-height: 48px; }
-  details.menu > summary { min-height: 44px; padding: 0 14px; font-size: 17px; }
+  header.site details.menu > summary { min-height: 44px; padding: 0 14px; font-size: 17px; }
   section.blk { padding: 44px var(--gutter); }
   .exp { padding-top: 36px; padding-bottom: 36px; }
   .pagehero { padding-top: 28px; padding-bottom: 32px; }
