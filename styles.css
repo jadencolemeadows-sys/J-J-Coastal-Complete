@@ -791,3 +791,10 @@ header.site nav.mainnav a.l.worx { font-weight: 700; color: #9fd3dc; }
 .simplehome .picks > a.pick[href="/services/millwright-industrial-installs/"] { border: 3px solid #9fd3dc; border-top: 6px solid #9fd3dc; background: rgba(10,92,107,.55); }
 .simplehome .pick b.worx { font-size: 26px; font-weight: 700; }
 @media (max-width: 900px) { .simplehome .pick b.worx { font-size: 23px; } }
+
+/* request page cards readable (Dec 18) */
+.reqpick .pick { background: #0a5c6b; color: #fff; border-color: #0a5c6b; border-top-color: #9fd3dc; }
+.reqpick .pick b { color: #fff; }
+.reqpick .pick .s { color: #e6f3f5; }
+.reqpick .pick .n, .reqpick .pick .go { color: #9fd3dc; }
+.reqpick .pick:hover, .reqpick .pick:focus-visible { background: #0b6a7b; }
