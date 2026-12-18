@@ -767,3 +767,4 @@ header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
   .simplehome .pick.plan .pi { width: 92px; min-height: 92px; }
   .simplehome .pick.plan .pt { padding: 10px 0; }
 }
+.pick .dba, .simplehome .pick .dba { color: #9fd3dc; font-size: 13px; font-weight: 600; }
