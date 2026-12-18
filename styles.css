@@ -673,6 +673,15 @@ table.rates td.amt small { font-family: "Barlow Condensed", "Arial Narrow", sans
 .pick .dba{display:block;font-family:Oswald,sans-serif;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:#0A5C6B;margin:-2px 0 4px}
 .band.dark .eyebrow .dba{color:#9FD3DC}
 
+/* job request forms */
+.jrq { max-width: 560px; }
+.jrq .jrq-brand { margin: 0 0 4px; font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 600; font-size: 16px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+.jrq .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.jrq [hidden] { display: none !important; }
+.jrq input[type=file] { padding: 8px; }
+.jrq .qfine { font-size: 15px; }
+.reqpick { margin-top: 28px; }
+
 /* phone cleanup (Dec 17) */
 /* top bar: logo and one Menu button; every link sits in the drop-down */
 header.site .bar { flex-wrap: nowrap; gap: 12px; }
