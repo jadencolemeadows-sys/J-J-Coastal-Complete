@@ -776,3 +776,18 @@ header.site nav.mainnav a.l:hover { background: rgba(255,255,255,0.06); }
   .simplehome .pick.plan .pi { width: 92px; min-height: 92px; }
   .simplehome .pick.plan .pt { padding: 10px 0; }
 }
+.pick .dba, .simplehome .pick .dba { color: #9fd3dc; font-size: 13px; font-weight: 600; }
+/* J&J Industrial Worx up front (Dec 18) */
+header.site nav.mainnav a.l.worx { font-weight: 700; color: #9fd3dc; }
+.pick b.worx { color: #fff; font-size: 24px; letter-spacing: .03em; }
+.pick b.worx + .dba { margin: 2px 0 2px; font-size: 14px; }
+.dbaline { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 12px 18px; border-radius: 12px; border: 2px solid #9fd3dc; background: rgba(10,92,107,.9); }
+.dbaline b { font-size: 34px; line-height: 1.05; color: #fff; letter-spacing: .04em; }
+.dbaline span { font-size: 16px; color: #e6f3f5; opacity: 1; }
+@media (max-width: 900px) {
+  .simplehome .pick b.worx { font-size: 21px; }
+  .dbaline b { font-size: 28px; }
+}
+.simplehome .picks > a.pick[href="/services/millwright-industrial-installs/"] { border: 3px solid #9fd3dc; border-top: 6px solid #9fd3dc; background: rgba(10,92,107,.55); }
+.simplehome .pick b.worx { font-size: 26px; font-weight: 700; }
+@media (max-width: 900px) { .simplehome .pick b.worx { font-size: 23px; } }
