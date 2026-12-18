@@ -820,7 +820,7 @@ header.site nav.mainnav a.l.worx { font-weight: 700; color: #9fd3dc; }
   --fg: #ffffff; --tx: #eef2f3; --eb: #ffffff; --lnk: #ffffff; --bline: rgba(255,255,255,0.75); --inv: #3f4347; --hl: #9fd3dc;
 }
 /* white cards reset to the light context wherever they sit */
-.tile, .menu, .split .side, .quote, .price, .cred, .expbox, .ecard, .guidecard, .plans .plan, table.rates, .gallery figure, .wlink, .eresult {
+.tile, div.menu, .split .side, .quote, .price, .cred, .expbox, .ecard, .guidecard, .plans .plan, table.rates, .gallery figure, .wlink, .eresult {
   --fg: #3f4347; --tx: #3a3d3f; --eb: #0a5c6b; --lnk: #0a5c6b; --bline: #5b6066; --inv: #ffffff; --hl: #0a5c6b;
   color: var(--tx);
 }
@@ -855,7 +855,7 @@ ul.ticks li::before { color: var(--eb); }
 .btn.sm { min-height: 44px; padding: 0 20px; font-size: 16px; }
 .btn.solid, .btn.light.solid { background: var(--blue); border-color: var(--blue); color: var(--teal); box-shadow: none; }
 .btn.solid:hover, .btn.light.solid:hover { background: var(--white); border-color: var(--white); color: var(--teal); }
-.tile .btn.solid:hover, .menu .btn.solid:hover, .side .btn.solid:hover, .quote .btn.solid:hover, .plan .btn.solid:hover, .expbox .btn.solid:hover, body > main > section.blk:not(.alt) .btn.solid:hover { background: var(--teal); border-color: var(--teal); color: #fff; }
+.tile .btn.solid:hover, div.menu .btn.solid:hover, .side .btn.solid:hover, .quote .btn.solid:hover, .plan .btn.solid:hover, .expbox .btn.solid:hover, body > main > section.blk:not(.alt) .btn.solid:hover { background: var(--teal); border-color: var(--teal); color: #fff; }
 .btn.solid:active { transform: none; box-shadow: none; }
 .btn.light { border-color: rgba(255,255,255,0.75); color: #fff; }
 .btn.light:hover { background: #fff; border-color: #fff; color: var(--slate-dd); }
@@ -953,7 +953,7 @@ section.blk:not(.alt) + section.alt::before, section.blk:not(.alt) + .contact::b
 .simplehome .pick.plan .pi, .simplehome .pick .pi { border-radius: 0; }
 
 /* ---- cards ---- */
-.tile, .menu, .split .side, .price, .cred, .expbox, .ecard, .guidecard, .plans .plan, .wlink, .quote {
+.tile, div.menu, .split .side, .price, .cred, .expbox, .ecard, .guidecard, .plans .plan, .wlink, .quote {
   border: 0; border-radius: var(--r); background: #fff; box-shadow: 0 1px 2px rgba(40,43,46,0.06), 0 10px 30px rgba(40,43,46,0.08);
 }
 .tile { position: relative; padding: 30px 28px 26px; gap: 12px; transition: transform .25s ease, box-shadow .25s ease; }
@@ -970,9 +970,9 @@ section.blk:not(.alt) + section.alt::before, section.blk:not(.alt) + .contact::b
 .guidecard .t { font-family: var(--serif); font-size: 24px; text-transform: none; padding-right: 30px; color: var(--fg); }
 .guidecard .tag, .tag { font-family: var(--sans); font-weight: 500; font-size: 13px; letter-spacing: 0.18em; }
 
-.menu { padding: 30px; border-top: 0; }
-.menu h3 { font-size: 30px; }
-.menu li a { font-weight: 500; }
+div.menu { padding: 30px; border-top: 0; }
+div.menu h3 { font-size: 30px; }
+div.menu li a { font-weight: 500; }
 .split .side { padding: 30px; gap: 18px; }
 .side h3 { font-size: 26px; }
 .side .pbox { border-radius: var(--r); }
@@ -1098,3 +1098,8 @@ html.js .rv.in { opacity: 1; transform: none; }
   html.js .rv { opacity: 1; transform: none; transition: none; }
   .tile, .btn, .simplehome .pick .pi { transition: none; }
 }
+
+/* back-to-back dark bands: alternate two slate shades so each band reads on its own */
+section.alt + section.alt { background: var(--slate-d); }
+section.alt + section.alt + section.alt { background: var(--slate); }
+section.alt + section.alt + section.alt + section.alt { background: var(--slate-d); }
