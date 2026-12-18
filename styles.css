@@ -666,6 +666,12 @@ table.rates td.amt small { font-family: "Barlow Condensed", "Arial Narrow", sans
   .band .bnum { font-size: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { .pick, .mosaic img { transition: none; } }
+/* J&J Industrial Worx DBA line */
+.dbaline{display:inline-flex;flex-wrap:wrap;align-items:baseline;gap:.35em .6em;margin:0 0 14px;padding:6px 14px;border:1px solid rgba(159,211,220,.45);border-radius:999px;background:rgba(10,92,107,.35);color:#fff;font-family:"Barlow Condensed",sans-serif;font-size:1.05rem;letter-spacing:.02em}
+.dbaline b{font-family:Oswald,sans-serif;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#9FD3DC}
+.dbaline span{opacity:.85;font-size:.95rem}
+.pick .dba{display:block;font-family:Oswald,sans-serif;font-size:.78rem;letter-spacing:.12em;text-transform:uppercase;color:#0A5C6B;margin:-2px 0 4px}
+.band.dark .eyebrow .dba{color:#9FD3DC}
 
 /* phone cleanup (Dec 17) */
 /* top bar: logo and one Menu button; every link sits in the drop-down */
