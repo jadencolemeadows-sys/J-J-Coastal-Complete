@@ -93,7 +93,7 @@ const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', '
 
 // ---------- page shells ----------
 const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">';
-const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#ffffff"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
+const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#ffffff"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
 
 const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : mode === 'reset' ? 'Reset your password' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
 <div class="brand"><span>J&amp;J</span> CRM</div>
@@ -129,7 +129,7 @@ const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 
 const MANIFEST = JSON.stringify({
   name: 'J&J CRM', short_name: 'J&J CRM', description: 'Private CRM for J&J Coastal Complete: leads, customers, jobs and follow-ups.', id: '/crm/', start_url: '/crm/', scope: '/crm/', display: 'standalone', orientation: 'any',
-  background_color: '#ffffff', theme_color: '#5B6066',
+  background_color: '#ffffff', theme_color: '#ffffff',
   icons: [
     { src: '/assets/crm/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
     { src: '/assets/crm/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
@@ -629,6 +629,28 @@ async function api(req, db, user, parts, url, env, context) {
         .bind(user.id, Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5, acc, open.job_id).run();
       try { await updateEta(db, env, open.job_id, user.id, lat, lng); } catch {}
       return json({ ok: true, tracking: true });
+    }
+  }
+  if (res === 'push') {
+    if (isTech) return deny();
+    if (!idStr && m === 'GET') {
+      const v = await vapidKeys(db, env);
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?').bind(user.id).first();
+      return json({ ok: true, key: v.pub, subs: n.n });
+    }
+    if (!idStr && m === 'POST') {
+      const ep = String(body.endpoint || ''), k = body.keys || {};
+      if (!/^https:\/\/[a-z0-9.-]+\//i.test(ep) || ep.length > 1000 || !k.p256dh || !k.auth) return json({ ok: false, error: 'Bad request' }, 400);
+      await db.prepare("INSERT INTO push_subs (user_id, endpoint, p256dh, auth, ua) VALUES (?, ?, ?, ?, ?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh, auth = excluded.auth").bind(user.id, ep, oneLine(k.p256dh, 200), oneLine(k.auth, 100), oneLine(req.headers.get('User-Agent') || '', 200)).run();
+      return json({ ok: true });
+    }
+    if (idStr === 'remove' && m === 'POST') {
+      await db.prepare('DELETE FROM push_subs WHERE user_id = ? AND endpoint = ?').bind(user.id, String(body.endpoint || '')).run();
+      return json({ ok: true });
+    }
+    if (idStr === 'test' && m === 'POST') {
+      const r = await pushTo(db, env, 'SELECT * FROM push_subs WHERE user_id = ?', [user.id], { title: 'J&J CRM', body: 'Alerts are on. New texts and requests will show up here.', url: '/crm/' });
+      return json({ ok: true, sent: r });
     }
   }
   if (res === 'textaddr') {
@@ -1889,6 +1911,7 @@ async function twilioWebhook(req, db, env, path, ctx) {
     } else {
       // A real text back puts a cold contact on the pipeline, and gets a follow-up today.
       await db.prepare("UPDATE contacts SET status = CASE WHEN kind = 'lead' AND status IN ('outreach','prospect') THEN 'contacted' ELSE status END, follow_up = CASE WHEN follow_up IS NULL OR follow_up > ?2 THEN ?2 ELSE follow_up END, updated_at = datetime('now') WHERE id = ?1").bind(c.id, todayET()).run();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(notifyOffice(db, env, { title: 'Text from ' + (c.name || fromNum), body: clip(body + media, 140), url: '/crm/#/texts/' + c.id }).catch(() => {}));
       if (ctx && ctx.waitUntil) ctx.waitUntil(draftTextReply(env, db, c.id).catch(() => {}));
       if (findAddress(body)) {
         const mrow = params.MessageSid ? await db.prepare('SELECT id FROM messages WHERE sid = ?').bind(params.MessageSid).first() : null;
@@ -2268,6 +2291,7 @@ async function intake(req, db, env) {
   if (busy && busy.n >= 40) return json({ ok: false, error: 'busy' }, 429);
   const cid = await saveLead(env, lead);
   if (!cid) return json({ ok: false }, 500);
+  await Promise.race([notifyOffice(db, env, { title: 'New website request', body: clip([lead.name, lead.service].filter(Boolean).join(' · ') || 'Someone sent the request form', 140), url: '/crm/#/contact/' + cid }).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
   let saved = 0;
   for (const ph of lead.photos || []) {
     try { await db.prepare('INSERT INTO lead_photos (contact_id, mime, data, caption) VALUES (?, ?, ?, ?)').bind(cid, 'image/jpeg', ph.content, ph.caption || null).run(); saved++; }
@@ -2296,6 +2320,7 @@ export async function handle(context) {
   if (path === '/login.js') return text(LOGIN_JS, 'text/javascript; charset=utf-8');
   if (path === '/app.css') return text(APP_CSS, 'text/css; charset=utf-8');
   if (path === '/manifest.webmanifest') return text(MANIFEST, 'application/manifest+json');
+  if (path === '/sw.js') return new Response(SW_JS, { headers: withSec({ 'Content-Type': 'text/javascript; charset=utf-8', 'Service-Worker-Allowed': '/crm/' }) });
   // Customer invoice page: only reachable with the invoice's long random link, and only once it has been sent.
   const im = /^\/i\/([0-9a-f]{32})$/.exec(path);
   if (im && req.method === 'GET') return invoicePage(db, im[1], env);
@@ -2705,6 +2730,7 @@ async function addressFromText(db, env, c, messageId, text, origin) {
   const aid = await insert(db, 'text_addresses', { contact_id: c.id, message_id: messageId, address: full, text: clip(text, 1000), lat: g ? g.lat : null, lng: g ? g.lng : null });
   await db.prepare("UPDATE contacts SET address = COALESCE(NULLIF(address, ''), ?), updated_at = datetime('now') WHERE id = ?").bind(full, c.id).run();
   await db.prepare("INSERT INTO tasks (title, contact_id, due_date) VALUES (?, ?, ?)").bind(clip('Address from ' + (c.name || 'a text') + ': ' + full + '. Check the job tracker', 200), c.id, todayET()).run().catch(() => {});
+  await notifyOffice(db, env, { title: 'Address from ' + (c.name || 'a text'), body: clip(full, 140), url: '/crm/#/tracker' }).catch(() => {});
   // Auto ETA text: only when Jaden turned it on in Settings, only to people who can get texts.
   const auto = await db.prepare("SELECT value FROM settings WHERE key = 'eta_auto'").first();
   if (!(auto && auto.value === '1') || !g || canText(c)) return;
@@ -2715,3 +2741,89 @@ async function addressFromText(db, env, c, messageId, text, origin) {
   await sendSms(db, env, origin, { id: null, name: 'Auto ETA' }, c, msg);
   await db.prepare("UPDATE text_addresses SET eta_sent_at = datetime('now'), eta_min = ? WHERE id = ?").bind(eta.min, aid).run();
 }
+
+// ---- Phone alerts (Web Push). Works on iPhone once the CRM is added to the Home Screen (iOS 16.4+). ----
+const b64u = (buf) => b64(buf).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64u = (s) => unb64(String(s).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(s).length + 3) % 4));
+async function vapidKeys(db, env) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'vapid_key'").first();
+  if (row) { const o = JSON.parse(await unseal(db, env, row.value)); return o; }
+  const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+  const pub = b64u(await crypto.subtle.exportKey('raw', kp.publicKey));
+  const o = { jwk, pub };
+  await setKV(db, 'vapid_key', await seal(db, env, JSON.stringify(o))).run();
+  return o;
+}
+async function hkdf(salt, ikm, info, len) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+}
+const cat = (...arrs) => { const n = arrs.reduce((a, x) => a + x.length, 0), o = new Uint8Array(n); let i = 0; for (const x of arrs) { o.set(x, i); i += x.length; } return o; };
+// RFC 8291 (aes128gcm) payload encryption.
+async function encryptPush(sub, payload) {
+  const uaPub = unb64u(sub.p256dh), auth = unb64u(sub.auth);
+  const as = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', as.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, as.privateKey, 256));
+  const ikm = await hkdf(auth, shared, cat(enc.encode('WebPush: info\0'), uaPub, asPub), 32);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, cat(enc.encode(payload), new Uint8Array([2]))));
+  const rs = new Uint8Array([0, 0, 16, 0]);
+  return cat(salt, rs, new Uint8Array([asPub.length]), asPub, ct);
+}
+async function vapidAuth(endpoint, keys) {
+  const aud = new URL(endpoint).origin;
+  const h = b64u(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const c = b64u(enc.encode(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 3600, sub: 'https://crm.jjcoastalcomplete.pro' })));
+  const k = await crypto.subtle.importKey('jwk', keys.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, k, enc.encode(h + '.' + c));
+  return `vapid t=${h}.${c}.${b64u(sig)}, k=${keys.pub}`;
+}
+async function pushTo(db, env, sql, binds, msg) {
+  const subs = await db.prepare(sql).bind(...binds).all();
+  if (!subs.results.length) return 0;
+  const keys = await vapidKeys(db, env);
+  const payload = JSON.stringify({ title: clip(msg.title, 80), body: clip(msg.body || '', 180), url: msg.url || '/crm/' });
+  let sent = 0;
+  await Promise.all(subs.results.map(async (sb) => {
+    try {
+      const r = await fetch(sb.endpoint, { method: 'POST', signal: AbortSignal.timeout(6000), headers: { Authorization: await vapidAuth(sb.endpoint, keys), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'high' }, body: await encryptPush(sb, payload) });
+      if (r.status === 404 || r.status === 410) await db.prepare('DELETE FROM push_subs WHERE id = ?').bind(sb.id).run();
+      else if (r.ok) sent++;
+    } catch {}
+  }));
+  return sent;
+}
+// The office: everyone but techs (customer names stay off techs' phones).
+function notifyOffice(db, env, msg) {
+  return pushTo(db, env, "SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.id = (SELECT MIN(id) FROM users) OR u.role <> 'tech'", [], msg);
+}
+const SW_JS = `// J&J CRM service worker: opens when offline, and shows phone alerts.
+const C = 'jjcrm-v1';
+const SHELL = ['/crm/app.css', '/assets/crm/icon-192.png', '/assets/crm/apple-touch-icon.png'];
+const OFFLINE = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>J&J CRM</title><body style="font:16px system-ui;padding:2rem;color:#1f2328"><h1 style="font-size:1.3rem">You are offline</h1><p>The CRM needs a signal to load your leads and jobs. It opens again as soon as you are back online.</p><button onclick="location.reload()" style="padding:.7rem 1.2rem;border-radius:8px;border:0;background:#0b5f6b;color:#fff;font-size:1rem">Try again</button></body>';
+self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
+self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('fetch', (e) => {
+  const r = e.request, u = new URL(r.url);
+  if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/crm/api/')) return;
+  if (r.mode === 'navigate') { e.respondWith(fetch(r).catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }))); return; }
+  if (u.pathname === '/crm/app.js' || u.pathname === '/crm/app.css' || u.pathname.startsWith('/assets/crm/')) {
+    e.respondWith(fetch(r).then((res) => { if (res.ok && !res.redirected) { const cp = res.clone(); caches.open(C).then((c) => c.put(r, cp)); } return res; }).catch(() => caches.match(r)));
+  }
+});
+self.addEventListener('push', (e) => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (x) { d = { title: 'J&J CRM', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'J&J CRM', { body: d.body || '', icon: '/assets/crm/icon-192.png', badge: '/assets/crm/icon-192.png', data: { url: d.url || '/crm/' }, tag: d.url || 'jjcrm' }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = (e.notification.data && e.notification.data.url) || '/crm/';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((ws) => { for (const w of ws) { if (w.url.indexOf('/crm/') >= 0 && 'focus' in w) { w.navigate(url).catch(() => {}); return w.focus(); } } return self.clients.openWindow(url); }));
+});
+`;

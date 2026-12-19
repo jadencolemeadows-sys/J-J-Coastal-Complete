@@ -15,3 +15,4 @@
       .catch(function(){ msg.textContent='No connection. Try again.'; msg.hidden=false; btn.disabled=false; });
   });
 })();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/crm/sw.js', { scope: '/crm/' }).catch(function () {});

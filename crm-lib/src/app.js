@@ -533,6 +533,44 @@
   }
 
   var ROLE_L = [['owner', 'Owner (everything)'], ['office', 'Office (billing and records)'], ['tech', 'Tech (their own jobs)']];
+  // ---- Phone app: alerts for new texts, website requests and addresses ----
+  function standalone() { return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true; }
+  function alertsCard() {
+    var can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    var ios = /iPhone|iPad|iPod/.test(navigator.userAgent || '');
+    var body;
+    if (ios && !standalone()) body = '<p class="small">Add the CRM to your Home Screen first, then open it from the Home Screen icon and turn alerts on here.</p><p class="muted small">In Chrome: tap the Share icon at the right of the address bar, then Add to Home Screen. In Safari: tap Share, then Add to Home Screen.</p>';
+    else if (!can) body = '<p class="muted small">This browser cannot show alerts. Open the CRM from your Home Screen icon, or use Chrome or Safari.</p>';
+    else if (Notification.permission === 'denied') body = '<p class="small">Alerts are blocked for the CRM. Turn them on in your phone\'s Settings, under Notifications, J&amp;J CRM.</p>';
+    else body = '<p class="small" id="alst">Checking...</p><div class="acts"><button class="btn solid" id="alon">Turn on alerts on this phone</button><button class="btn" id="altest" hidden>Send a test alert</button><button class="btn" id="aloff" hidden>Turn off on this phone</button></div>';
+    return '<section class="card"><h2>Phone alerts</h2><p class="muted small">Get a buzz on this phone when a customer texts your business number, sends a website request or texts an address. Alerts show the customer\'s name and the start of their message.</p>' + body + '</section>';
+  }
+  function hookAlerts() {
+    var on = document.getElementById('alon'); if (!on) return;
+    var st = document.getElementById('alst'), test = document.getElementById('altest'), off = document.getElementById('aloff');
+    function show(sub) { st.textContent = sub ? 'Alerts are on for this phone.' : 'Alerts are off on this phone.'; on.hidden = !!sub; test.hidden = !sub; off.hidden = !sub; }
+    function reg() { return navigator.serviceWorker.register('/crm/sw.js', { scope: '/crm/' }).then(function () { return navigator.serviceWorker.ready; }); }
+    reg().then(function (r) { return r.pushManager.getSubscription(); }).then(show).catch(function () { show(null); });
+    on.addEventListener('click', function () {
+      on.disabled = true;
+      Notification.requestPermission().then(function (p) {
+        if (p !== 'granted') throw new Error('Alerts were not allowed. You can allow them in your phone settings.');
+        return Promise.all([reg(), api('push')]);
+      }).then(function (x) {
+        var raw = atob(x[1].key.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((x[1].key.length + 3) % 4)), key = new Uint8Array(raw.length);
+        for (var i = 0; i < raw.length; i++) key[i] = raw.charCodeAt(i);
+        return x[0].pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+      }).then(function (sub) {
+        return api('push', { method: 'POST', body: sub.toJSON() }).then(function () { show(sub); toast('Alerts on'); return api('push/test', { method: 'POST' }); });
+      }).catch(function (e) { on.disabled = false; fail(e); });
+    });
+    test.addEventListener('click', function () { api('push/test', { method: 'POST' }).then(function (r) { toast(r.sent ? 'Test alert sent' : 'No alert went out. Turn alerts off and on again.'); }).catch(fail); });
+    off.addEventListener('click', function () {
+      reg().then(function (r) { return r.pushManager.getSubscription(); }).then(function (sub) { if (!sub) return show(null); var ep = sub.endpoint; return sub.unsubscribe().then(function () { return api('push/remove', { method: 'POST', body: { endpoint: ep } }); }).then(function () { show(null); toast('Alerts off on this phone'); }); }).catch(fail);
+    });
+  }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/crm/sw.js', { scope: '/crm/' }).catch(function () {});
+
   function settings() {
     setTab('settings');
     var tech = ME.role === 'tech', owner = ME.role === 'owner';
@@ -540,6 +578,7 @@
       var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4] + r[6] + r[7] + r[5];
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
+        (tech ? '' : alertsCard()) +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
           '<section class="card"><h2>Google review link</h2><p class="muted small">Used when you ask a customer for a review after a paid job. In your Google Business Profile, tap Ask for reviews and copy the link.</p><form id="revf" class="form"><input name="review_link" maxlength="500" placeholder="https://g.page/r/..." value="' + esc(st.review_link || '') + '"><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
@@ -555,7 +594,7 @@
       [].forEach.call(view.querySelectorAll('form.auto'), function (f) {
         f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
       });
-      hookTextingSettings(); hookStripeSettings(); hookMetaSettings(); hookScoutSettings();
+      hookTextingSettings(); hookStripeSettings(); hookMetaSettings(); hookScoutSettings(); if (!tech) hookAlerts();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       if (!tech) api('pipelines').then(function (P) {
