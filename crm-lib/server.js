@@ -459,6 +459,31 @@ async function api(req, db, user, parts, url, env) {
     }
   }
 
+  if (res === 'payments') {
+    if (isTech) return deny();
+    if (!id && m === 'GET') {
+      const rows = await db.prepare("SELECT p.*, c.name AS contact_name, i.number AS invoice_number, i.total AS invoice_total FROM payments p LEFT JOIN contacts c ON c.id = p.contact_id LEFT JOIN invoices i ON i.id = p.invoice_id WHERE p.status = 'unconfirmed' ORDER BY p.id DESC LIMIT 50").all();
+      return json({ ok: true, payments: rows.results });
+    }
+    if (id && m === 'POST') {
+      const p = await db.prepare("SELECT * FROM payments WHERE id = ? AND status = 'unconfirmed'").bind(id).first();
+      if (!p) return json({ ok: false, error: 'Not found' }, 404);
+      if (sub === 'ignore') { await db.prepare("UPDATE payments SET status = 'ignored' WHERE id = ?").bind(id).run(); return json({ ok: true }); }
+      if (sub === 'confirm') {
+        const invId = Number(body.invoice_id) || p.invoice_id;
+        const inv = invId && await db.prepare("SELECT id, number, job_id, contact_id, total, status FROM invoices WHERE id = ?").bind(invId).first();
+        if (!inv || inv.status === 'void') return json({ ok: false, error: 'Pick the invoice this payment is for.' }, 400);
+        await db.batch([
+          db.prepare("UPDATE payments SET status = 'confirmed', invoice_id = ? WHERE id = ?").bind(inv.id, id),
+          db.prepare("UPDATE invoices SET status = 'paid', paid_method = ?, paid_at = COALESCE(paid_at, datetime('now')), sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").bind(PAY_METHODS.includes(p.source) ? p.source : 'Zelle', inv.id),
+          db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(inv.contact_id, inv.job_id, `Invoice ${inv.number} paid by ${p.source} (${money2(p.amount)} from ${p.sender || 'unknown sender'}${p.paid_on ? ' on ' + p.paid_on : ''}).`, user.name || user.username),
+        ]);
+        if (inv.job_id) await db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND status IN ('draft','sent'))").bind(inv.job_id, inv.job_id).run();
+        return json({ ok: true });
+      }
+    }
+  }
+
   if (res === 'invoices') {
     const today = todayET();
     if (!id && m === 'GET') {

@@ -61,3 +61,5 @@ CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, contact_id INTEGER 
 CREATE INDEX IF NOT EXISTS messages_contact ON messages(contact_id);
 CREATE TABLE IF NOT EXISTS campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, body TEXT NOT NULL, filters TEXT, status TEXT NOT NULL DEFAULT 'draft', total INTEGER DEFAULT 0, sent INTEGER DEFAULT 0, skipped INTEGER DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS reset_codes (code_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
+-- Payments seen in bank emails (Zelle), waiting for Jaden to confirm against an invoice.
+CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY, source TEXT NOT NULL DEFAULT 'Zelle', amount REAL NOT NULL, sender TEXT, paid_on TEXT, memo TEXT, ext_id TEXT UNIQUE, contact_id INTEGER, invoice_id INTEGER, status TEXT NOT NULL DEFAULT 'unconfirmed', created_at TEXT NOT NULL DEFAULT (datetime('now')));

@@ -790,14 +790,26 @@
   }
   function invoices(status) {
     setTab('invoices'); status = status || 'open';
-    return api('invoices?status=' + status).then(function (d) {
+    return Promise.all([api('invoices?status=' + status), ME.role === 'tech' ? { payments: [] } : api('payments').catch(function () { return { payments: [] }; }), ME.role === 'tech' ? { invoices: [] } : api('invoices?status=open')]).then(function (rr) {
+      var d = rr[0], pays = rr[1].payments, openInv = rr[2].invoices;
       var s = d.summary;
       view.innerHTML = '<div class="bar"><h1>Invoices</h1></div>' +
         (s ? '<div class="stats"><a class="stat" href="#/invoices/sent"><b>' + money(s.owed) + '</b><span>Owed on ' + s.owed_n + '</span></a><a class="stat" href="#/invoices/overdue"><b>' + money(s.overdue) + '</b><span>Overdue on ' + s.overdue_n + '</span></a>' +
           '<a class="stat" href="#/invoices/paid"><b>' + money(s.paid_month) + '</b><span>Paid this month</span></a><a class="stat" href="#/invoices/draft"><b>' + s.drafts + '</b><span>Drafts to send</span></a></div>' : '') +
         '<div class="chips">' + [['open', 'Open'], ['draft', 'Drafts'], ['sent', 'Sent'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['void', 'Void'], ['all', 'All']].map(function (x) {
           return '<a class="chip' + (status === x[0] ? ' on' : '') + '" href="#/invoices/' + x[0] + '">' + x[1] + '</a>'; }).join('') + '</div>' +
+        (pays.length ? '<section class="card"><h2>Zelle payments to check</h2><p class="muted small">Seen in your bank emails. Pick the invoice and confirm, or ignore it.</p>' + pays.map(function (p) {
+          return '<div class="row"><div class="row-main"><b>' + money(p.amount) + ' from ' + esc(p.sender || 'unknown') + '</b><span class="sub">' + esc([p.paid_on ? nice(p.paid_on) : '', p.memo].filter(Boolean).join(' · ')) + '</span>' +
+            '<select data-pinv="' + p.id + '">' + opts(openInv.map(function (v) { return [String(v.id), v.number + ' · ' + (v.contact_company || v.contact_name) + ' · ' + money(v.total)]; }), String(p.invoice_id || ''), 'Pick the invoice') + '</select></div>' +
+            '<div class="row-side"><button class="btn solid sm" data-pok="' + p.id + '">Confirm paid</button><button class="btn sm" data-pno="' + p.id + '">Ignore</button></div></div>';
+        }).join('') + '</section>' : '') +
         '<section class="card list">' + (d.invoices.map(invRow).join('') || '<p class="muted">No invoices here. Open a job and tap Make invoice, or ask Jarvis.</p>') + '</section>';
+      [].forEach.call(view.querySelectorAll('[data-pok]'), function (b) {
+        b.addEventListener('click', function () { var pid = b.getAttribute('data-pok'), sel = view.querySelector('[data-pinv="' + pid + '"]'); api('payments/' + pid + '/confirm', { method: 'POST', body: { invoice_id: sel.value } }).then(function () { toast('Marked paid'); return invoices(status); }).catch(fail); });
+      });
+      [].forEach.call(view.querySelectorAll('[data-pno]'), function (b) {
+        b.addEventListener('click', function () { api('payments/' + b.getAttribute('data-pno') + '/ignore', { method: 'POST' }).then(function () { return invoices(status); }).catch(fail); });
+      });
     });
   }
   function makeInvoice(jobId) {
