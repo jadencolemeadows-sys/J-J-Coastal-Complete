@@ -100,3 +100,4 @@ CREATE INDEX IF NOT EXISTS costs_job ON job_costs(job_id);
 -- ALTER TABLE invoices ADD COLUMN reminded_at TEXT;
 -- ALTER TABLE invoices ADD COLUMN remind_count INTEGER NOT NULL DEFAULT 0;
 -- ALTER TABLE contacts ADD COLUMN review_asked_at TEXT;
+-- ALTER TABLE jobs ADD COLUMN checklist TEXT;  -- job checklist JSON [{t,d}] (Dec 19)

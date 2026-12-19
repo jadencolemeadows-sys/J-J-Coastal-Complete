@@ -24,9 +24,10 @@ Reply with ONLY a JSON object, no other text:
    {"type":"create_job","contact_id":N,"title":"...","amount":number_or_null,"status":"quote|scheduled","scheduled_for":"YYYY-MM-DD or null","start_time":"HH:MM or null","hours":number_or_null,"location":"... or null","service":"trade or null","details":"..."},
    {"type":"create_lead","name":"...","company":"...","phone":"...","email":"...","address":"...","service":"...","details":"..."},
    {"type":"create_invoice","contact_id":N,"job_id":N_or_null,"items":[{"desc":"...","qty":1,"price":number}],"due_days":7,"notes":"..."},
+   {"type":"create_quote","contact_id":N,"job_id":N_or_null,"options":[{"name":"Good|Better|Best or empty","items":[{"desc":"...","qty":1,"price":number}]}],"notes":"what is included, warranty, timing"},
    {"type":"open","contact_id":N}
  ]}
-Only use contact_id and job_id values that appear in the data. For create_invoice on a job, use the job's price and work unless Jaden gives other lines; it makes a draft invoice only.
+Only use contact_id and job_id values that appear in the data. For create_invoice on a job, use the job's price and work unless Jaden gives other lines; it makes a draft invoice only. For create_quote, give one option, or two or three (like Good, Better, Best) when the work has real choices; use listed starting prices only where they fit and leave the rest for Jaden to price; it makes a draft quote only and never sends it.
 When drafting a reply to a customer or a business, use the knowledge below: answer their question, give a listed starting price only if one fits, otherwise offer a free estimate, and ask for the next detail.
 Today is {today}.
 

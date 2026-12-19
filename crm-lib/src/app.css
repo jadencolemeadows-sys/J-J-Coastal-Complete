@@ -186,3 +186,5 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 @media (max-width:560px){.costf{grid-template-columns:1fr 6rem}.costf input[name=description]{grid-column:1/-1;grid-row:1}}
 .hbar{display:grid;grid-template-columns:7rem 1fr 6rem;gap:.6rem;align-items:center;padding:.3rem 0}.hbar .hl{font-size:.85rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hbar .ht{background:#eef1f3;border-radius:4px;height:.7rem;overflow:hidden}.hbar .ht i{display:block;height:100%;background:var(--teal)}.hbar b{text-align:right}
 .cal .cell.over{outline:2px dashed var(--teal);outline-offset:-2px}.ev.drag{opacity:.5}.unsched{display:flex;flex-wrap:wrap;gap:.4rem}.unsched .ev{display:inline-block}
+.clist{display:grid;grid-template-columns:1fr auto;gap:.2rem .5rem;align-items:center;margin:.4rem 0}.clist .check{display:flex;gap:.5rem;align-items:center;padding:.3rem 0}.clist input:checked+span{text-decoration:line-through;color:var(--muted)}
+.clist.one{grid-template-columns:1fr}

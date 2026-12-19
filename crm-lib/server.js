@@ -206,7 +206,7 @@ function newResetCode() {
 
 // ---------- data API (signed in only) ----------
 const CONTACT_COLS = 'id, kind, status, won_at, sms_opt_in, sms_opt_at, sms_opt_source, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at';
-const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.assigned_to, (SELECT name FROM users WHERE id = j.assigned_to) AS assigned_name, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
+const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.checklist, j.assigned_to, (SELECT name FROM users WHERE id = j.assigned_to) AS assigned_name, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
 
 function contactFields(d, partial) {
   const out = {};
@@ -240,6 +240,7 @@ function jobFields(d, partial) {
   if (!partial || 'business' in d || 'service' in d) out.business = BUSINESSES.includes(d.business) ? d.business : bizFor(d.service);
   set('follow_up', dateOrNull(d.follow_up));
   set('details', orNull(clip(d.details, 4000)));
+  if ('checklist' in d) out.checklist = Array.isArray(d.checklist) ? JSON.stringify(d.checklist.slice(0, 40).map((x) => ({ t: oneLine(x && x.t, 120), d: !!(x && x.d) })).filter((x) => x.t)) : null;
   return out;
 }
 async function update(db, table, id, fields) {
@@ -1003,10 +1004,13 @@ async function api(req, db, user, parts, url, env) {
     if (id && !(await techJob(id))) return deny();
     if (m === 'DELETE') return deny();
     if (id && m === 'PUT') {
+      if (!('status' in body) && 'checklist' in body) { Object.keys(body).forEach((k) => { if (k !== 'checklist') delete body[k]; }); }
+      else {
       if (!['scheduled', 'in_progress', 'done'].includes(body.status)) return json({ ok: false, error: 'You can mark the job started or done. Ask the office for other changes.' }, 400);
       const cur = await db.prepare('SELECT status FROM jobs WHERE id = ?').bind(id).first();
       if (cur && ['invoiced', 'paid', 'lost'].includes(cur.status)) return json({ ok: false, error: 'This job is already billed. Ask the office to change it.' }, 400);
       Object.keys(body).forEach((k) => { if (k !== 'status') delete body[k]; });
+      }
     }
   }
   if (res === 'jobs' && (m === 'POST' || m === 'PUT') && body && 'assigned_to' in body) {
@@ -1411,6 +1415,18 @@ async function applyJarvis(db, user, acts) {
         const nid = r.meta.last_row_id;
         await db.prepare('UPDATE invoices SET number = ? WHERE id = ?').bind('JJ-' + (1000 + nid), nid).run();
         a.done = true; a.link = '#/invoice/' + nid;
+      }
+      else if (a.type === 'create_quote' && cid) {
+        let jid = Number(a.job_id) || null;
+        if (jid && !(await db.prepare('SELECT id FROM jobs WHERE id = ? AND contact_id = ?').bind(jid, cid).first())) jid = null;
+        const options = quoteOptions(a.options);
+        if (!options.length) continue;
+        const c = await db.prepare('SELECT business FROM contacts WHERE id = ?').bind(cid).first();
+        const r = await db.prepare("INSERT INTO quotes (contact_id, job_id, status, options, notes, valid_until, token, business, created_by) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?)")
+          .bind(cid, jid, JSON.stringify(options), orNull(clip(a.notes, 1500)), addDays(todayET(), 30), randHex(16), (c && c.business) || null, user.id).run();
+        const nid = r.meta.last_row_id;
+        await db.prepare('UPDATE quotes SET number = ? WHERE id = ?').bind('Q-' + (1000 + nid), nid).run();
+        a.done = true; a.link = '#/quote/' + nid;
       }
     } catch (e) { console.log('jarvis apply', a.type, e && e.message); }
   }

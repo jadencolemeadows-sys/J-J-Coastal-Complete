@@ -393,6 +393,13 @@
           (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button>' : '') +
           ((d.invoices || []).some(function (v) { return v.status !== 'void'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
         (function () {
+          var cl = []; try { cl = JSON.parse(j.checklist || '[]') || []; } catch (e) {}
+          var doneN = cl.filter(function (x) { return x.d; }).length;
+          return '<section class="card"><div class="bar"><h2>Checklist</h2>' + (cl.length ? '<span class="muted small">' + doneN + ' of ' + cl.length + ' done</span>' : '') + '</div>' +
+            (cl.length ? '<div class="clist' + (tech ? ' one' : '') + '">' + cl.map(function (x, i) { return '<label class="check"><input type="checkbox" data-cl="' + i + '"' + (x.d ? ' checked' : '') + '> <span>' + esc(x.t) + '</span></label>' + (tech ? '' : '<button class="x" data-clrm="' + i + '" aria-label="Remove item">×</button>'); }).join('') + '</div>' : '<p class="muted small">No checklist yet.</p>') +
+            (tech ? '' : '<form id="clf" class="note-form"><input name="t" maxlength="120" placeholder="Add a step, like Photo of the old part" required><button class="btn sm" type="submit">Add</button></form>' + (cl.length ? '' : '<button class="btn sm" id="clstd">Use the standard list for ' + esc(clKind(j)) + '</button>')) + '</section>';
+        })() +
+        (function () {
           var mine = d.my_timer, here = mine && mine.job_id === j.id, tot = (d.time || []).reduce(function (x, t) { return x + (t.minutes || 0); }, 0);
           return '<section class="card"><h2>Time on this job</h2>' +
             (here ? '<p><b>Your timer is running</b> since ' + esc(when(mine.started_at)) + '.</p><button class="btn solid wide" id="clkout">Stop timer</button>'
@@ -416,6 +423,12 @@
       [].forEach.call(view.querySelectorAll('[data-js]'), function (b) {
         b.addEventListener('click', function () { api('jobs/' + j.id, { method: 'PUT', body: { status: b.getAttribute('data-js') } }).then(function () { toast('Updated'); return job(j.id); }).catch(fail); });
       });
+      var clist = []; try { clist = JSON.parse(j.checklist || '[]') || []; } catch (e) {}
+      function saveCl(msg) { return api('jobs/' + j.id, { method: 'PUT', body: { checklist: clist } }).then(function () { if (msg) toast(msg); return job(j.id); }).catch(fail); }
+      [].forEach.call(view.querySelectorAll('[data-cl]'), function (b) { b.addEventListener('change', function () { clist[+b.getAttribute('data-cl')].d = b.checked; saveCl(); }); });
+      [].forEach.call(view.querySelectorAll('[data-clrm]'), function (b) { b.addEventListener('click', function () { clist.splice(+b.getAttribute('data-clrm'), 1); saveCl(); }); });
+      var clf = document.getElementById('clf'); if (clf) clf.addEventListener('submit', function (e) { e.preventDefault(); var t = clf.querySelector('[name=t]').value.trim(); if (!t) return; clist.push({ t: t, d: false }); saveCl('Added'); });
+      var cls = document.getElementById('clstd'); if (cls) cls.addEventListener('click', function () { clist = CL_STD[clKind(j)].map(function (t) { return { t: t, d: false }; }); saveCl('Checklist added'); });
       var ci = document.getElementById('clkin'); if (ci) ci.addEventListener('click', function () { api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'in' } }).then(function () { toast('Timer started'); return job(j.id); }).catch(fail); });
       var co = document.getElementById('clkout'); if (co) co.addEventListener('click', function () { var nt = prompt('Anything to note about this visit? (optional)', ''); if (nt === null) return; api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'out', note: nt } }).then(function () { toast('Timer stopped'); return job(j.id); }).catch(fail); });
       var cf = document.getElementById('costf'); if (cf) cf.addEventListener('submit', function (e) { e.preventDefault(); api('jobs/' + j.id + '/costs', { method: 'POST', body: formData(cf) }).then(function () { toast('Cost added'); return job(j.id); }).catch(fail); });
@@ -967,6 +980,19 @@
     });
   }
 
+  var CL_STD = {
+    'mobile mechanic': ['Confirm year, make, model and the complaint', 'Photo of the vehicle and mileage', 'Diagnose and show the customer the problem', 'Get OK on price before parts', 'Do the repair, torque to spec', 'Test drive', 'Clean up and photo of finished work', 'Mark done and invoice'],
+    'marine': ['Confirm hull, engine make, model and hours', 'Photo of the engine and hour meter', 'Check fuel, oil, lower unit and impeller', 'Get OK on price before parts', 'Do the work', 'Run test on the muffs or water', 'Clean up and photo of finished work', 'Mark done and invoice'],
+    'handyman': ['Walk the job with the customer', 'Photos before', 'Protect floors and furniture', 'Do the work', 'Clean up and haul away debris', 'Photos after', 'Walk through with the customer', 'Mark done and invoice'],
+    'industrial': ['Check in with site contact and sign in', 'Safety: lockout and tagout, permits, PPE', 'Photos and measurements before', 'Do the work', 'Alignment and test run with sign-off', 'Clean up the area, release lockout', 'Photos after, time and parts logged', 'Mark done and invoice'],
+  };
+  function clKind(j) {
+    var s = String(j.service || '').toLowerCase();
+    if (/industr|millwright|weld|fabric/.test(s) || j.business === 'J&J Industrial Worx') return 'industrial';
+    if (/marine|boat|jet/.test(s)) return 'marine';
+    if (/mechanic|auto|car|truck|brake/.test(s)) return 'mobile mechanic';
+    return 'handyman';
+  }
   // ---------- time, reports, reviews ----------
   function hrs(min) { min = Math.max(0, Math.round(min || 0)); var h = Math.floor(min / 60), m = min % 60; return (h ? h + 'h ' : '') + m + 'm'; }
   function timesheets(from) {
@@ -1173,7 +1199,7 @@
   }
 
   // ---------- brain ----------
-  var ACT_LABEL = { draft_text: 'Text', draft_email: 'Email', set_follow_up: 'Follow-up', set_status: 'Status', add_note: 'Note', create_job: 'New job', create_lead: 'New lead', create_invoice: 'Invoice', open: 'Open' };
+  var ACT_LABEL = { draft_text: 'Text', draft_email: 'Email', set_follow_up: 'Follow-up', set_status: 'Status', add_note: 'Note', create_job: 'New job', create_lead: 'New lead', create_invoice: 'Invoice', create_quote: 'Quote', open: 'Open' };
   function actionCard(a, i) {
     var t = a.type, bodyTxt = '';
     if (t === 'draft_text') bodyTxt = a.body;
@@ -1184,8 +1210,9 @@
     else if (t === 'create_job') bodyTxt = [a.title, a.amount != null ? money(a.amount) : '', a.scheduled_for ? nice(a.scheduled_for) + (a.start_time ? ' ' + time12(a.start_time) : '') : '', a.location || ''].filter(Boolean).join(' · ');
     else if (t === 'create_lead') bodyTxt = [a.name, a.company, a.phone, a.email].filter(Boolean).join(' · ');
     else if (t === 'create_invoice') bodyTxt = (a.items && a.items.length ? a.items.map(function (it) { return (it.qty && it.qty != 1 ? it.qty + ' x ' : '') + it.desc + ' ' + money(it.price); }).join('\n') : 'Invoice from the job') + (a.due_days != null ? '\nDue in ' + a.due_days + ' days' : '');
+    else if (t === 'create_quote') bodyTxt = (a.options || []).map(function (o, k) { return (o.name || 'Option ' + (k + 1)) + ': ' + (o.items || []).map(function (it) { return it.desc + ' ' + money(it.price); }).join(', '); }).join('\n');
     else if (t === 'open') bodyTxt = 'Open the record';
-    var btn = t === 'draft_text' ? 'Send from my phone' : t === 'draft_email' ? 'Open in Gmail' : t === 'open' ? 'Open' : t === 'create_invoice' ? 'Draft invoice' : 'Do it';
+    var btn = t === 'draft_text' ? 'Send from my phone' : t === 'draft_email' ? 'Open in Gmail' : t === 'open' ? 'Open' : t === 'create_invoice' ? 'Draft invoice' : t === 'create_quote' ? 'Draft quote' : 'Do it';
     if (a.done) return '<div class="act done"><b class="nk">' + esc(ACT_LABEL[t] || t) + '</b><p>' + esc(bodyTxt) + '</p><span class="tag later">Done</span>' + (a.link ? ' <a class="btn sm" href="' + esc(a.link) + '">Open</a>' : '') + '</div>';
     return '<div class="act"><b class="nk">' + esc(ACT_LABEL[t] || t) + '</b><p>' + esc(bodyTxt) + '</p><button class="btn sm solid" data-act="' + i + '">' + btn + '</button></div>';
   }
@@ -1208,6 +1235,7 @@
       case 'create_job': return api('jobs', { method: 'POST', body: { contact_id: cid, title: a.title, amount: a.amount, status: a.status, scheduled_for: a.scheduled_for, start_time: a.start_time, hours: a.hours, location: a.location, service: a.service, details: a.details } }).then(function (r) { location.hash = '#/job/' + r.id; });
       case 'create_lead': return api('contacts', { method: 'POST', body: { name: a.name || a.company, company: a.company, phone: a.phone, email: a.email, address: a.address, service: a.service, details: a.details, kind: 'lead', status: 'new' } }).then(function (r) { location.hash = '#/contact/' + r.id; });
       case 'create_invoice': return api('invoices', { method: 'POST', body: { job_id: a.job_id, contact_id: cid, items: a.items, due_days: a.due_days, notes: a.notes } }).then(function (r) { location.hash = '#/invoice/' + r.id; });
+      case 'create_quote': return api('quotes', { method: 'POST', body: { job_id: a.job_id, contact_id: cid, options: a.options, notes: a.notes } }).then(function (r) { location.hash = '#/quote/' + r.id; });
       case 'open': location.hash = '#/contact/' + cid; return Promise.resolve();
     }
     return Promise.reject(new Error('Unknown action'));
