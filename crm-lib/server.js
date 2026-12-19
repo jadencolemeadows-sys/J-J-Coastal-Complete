@@ -1,0 +1,418 @@
+// J&J Coastal Complete: private CRM (leads, customers, jobs and quotes, follow-ups, notes).
+// Runs as a Cloudflare Pages Function on /crm/*. Data lives in the D1 database bound as DB.
+// Nothing under /crm/ is public: every page and API call needs a signed-in session,
+// except the sign-in page, the first-time setup page and the tiny files they load.
+import { APP_JS, APP_CSS, LOGIN_JS } from './ui.js';
+import { todayET } from './leads.js';
+
+const COOKIE = 'jjcrm';
+const SESSION_DAYS = 30;
+const PBKDF2_ITER = 100000;
+
+const SEC_HEADERS = {
+  'X-Robots-Tag': 'noindex, nofollow, noarchive',
+  'Cache-Control': 'no-store, private',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+};
+const withSec = (headers = {}) => ({ ...SEC_HEADERS, ...headers });
+const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: withSec({ 'Content-Type': 'application/json', ...extra }) });
+const text = (body, type, status = 200) => new Response(body, { status, headers: withSec({ 'Content-Type': type }) });
+const redirect = (to) => new Response(null, { status: 302, headers: withSec({ Location: to }) });
+
+const enc = new TextEncoder();
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+const sha256 = async (s) => hex(await crypto.subtle.digest('SHA-256', enc.encode(s)));
+const randHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
+
+async function pbkdf2(password, saltBytes) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations: PBKDF2_ITER }, key, 256));
+}
+async function hashPassword(password) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  return { salt: b64(salt), hash: await pbkdf2(password, salt) };
+}
+function safeEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+function getCookie(req, name) {
+  const c = req.headers.get('Cookie') || '';
+  for (const part of c.split(/;\s*/)) {
+    const i = part.indexOf('=');
+    if (i > 0 && part.slice(0, i) === name) return part.slice(i + 1);
+  }
+  return '';
+}
+const sessionCookie = (token, maxAge) => `${COOKIE}=${token}; Path=/crm; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
+
+async function currentUser(req, db) {
+  const token = getCookie(req, COOKIE);
+  if (!/^[0-9a-f]{64}$/.test(token)) return null;
+  const row = await db.prepare("SELECT u.id, u.username, u.name, s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > datetime('now')")
+    .bind(await sha256(token)).first();
+  return row || null;
+}
+async function newSession(db, userId) {
+  const token = randHex(32);
+  await db.prepare(`INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+${SESSION_DAYS} days'))`).bind(await sha256(token), userId).run();
+  await db.prepare("DELETE FROM sessions WHERE expires_at < datetime('now')").run();
+  return token;
+}
+
+const clip = (v, n) => (v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, n);
+const oneLine = (v, n) => clip(v, n).replace(/[\r\n]+/g, ' ');
+const orNull = (v) => (v === '' || v == null ? null : v);
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
+const dateOrNull = (v) => (isDate(v) ? v : null);
+
+const LEAD_STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost'];
+const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', 'paid', 'lost'];
+
+// ---------- page shells ----------
+const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600&display=swap">';
+const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#5B6066"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/icons/favicon-32.png"><link rel="apple-touch-icon" href="/assets/icons/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
+
+const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
+<div class="brand"><span>J&amp;J</span> CRM</div>
+${mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the setup code you were given, then pick your username and password.</p>
+<form id="authform" data-mode="setup" autocomplete="on">
+<label>Setup code<input name="code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>
+<label>Your name<input name="name" required maxlength="60" autocomplete="name"></label>
+<label>Username<input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+<label>Password (10 characters or more)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
+<button type="submit" class="btn solid wide">Create my sign-in</button></form>`
+  : `<h1>Sign in</h1>
+<form id="authform" data-mode="login" autocomplete="on">
+<label>Username<input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+<label>Password<input name="password" type="password" required autocomplete="current-password"></label>
+<button type="submit" class="btn solid wide">Sign in</button></form>
+<p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
+<p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
+
+const APP_HTML = `${head('J&J CRM')}<body><div id="app"><header class="top"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><nav class="topnav"><a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/settings" data-tab="settings">Settings</a></nav><a href="#/new" class="btn add">+ Add</a></header>
+<main id="view"><p class="muted pad">Loading...</p></main>
+<nav class="tabs"><a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/new" class="plus" aria-label="Add">+</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a></nav></div>
+<script src="/crm/app.js"></script></body></html>`;
+
+const MANIFEST = JSON.stringify({
+  name: 'J&J Coastal CRM', short_name: 'J&J CRM', id: '/crm/', start_url: '/crm/', scope: '/crm/', display: 'standalone',
+  background_color: '#ffffff', theme_color: '#5B6066',
+  icons: [
+    { src: '/assets/icons/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+    { src: '/assets/icons/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+    { src: '/assets/icons/icon-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+  ],
+});
+
+// ---------- sign-in and setup ----------
+async function tooManyAttempts(db, ip) {
+  const r = await db.prepare("SELECT (SELECT COUNT(*) FROM login_attempts WHERE ip = ? AND at > datetime('now','-15 minutes')) AS mine, (SELECT COUNT(*) FROM login_attempts WHERE at > datetime('now','-15 minutes')) AS everyone").bind(ip).first();
+  return r.mine >= 8 || r.everyone >= 60;
+}
+async function noteFailure(db, ip) {
+  await db.prepare('INSERT INTO login_attempts (ip) VALUES (?)').bind(ip).run();
+  await db.prepare("DELETE FROM login_attempts WHERE at < datetime('now','-1 day')").run();
+}
+
+async function handleLogin(req, db) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  if (await tooManyAttempts(db, ip)) return json({ ok: false, error: 'Too many tries. Wait 15 minutes, then try again.' }, 429);
+  const d = await req.json().catch(() => ({}));
+  const username = oneLine(d.username, 40), password = String(d.password || '').slice(0, 200);
+  const u = username && await db.prepare('SELECT id, pass_hash, salt FROM users WHERE username = ?').bind(username).first();
+  const check = await pbkdf2(password || 'x', u ? unb64(u.salt) : new Uint8Array(16));
+  if (!u || !safeEqual(check, u.pass_hash)) {
+    await noteFailure(db, ip);
+    return json({ ok: false, error: 'That username and password do not match.' }, 401);
+  }
+  const token = await newSession(db, u.id);
+  return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+}
+
+async function handleSetup(req, db) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  if (await tooManyAttempts(db, ip)) return json({ ok: false, error: 'Too many tries. Wait 15 minutes, then try again.' }, 429);
+  const d = await req.json().catch(() => ({}));
+  const code = oneLine(d.code, 40).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const name = oneLine(d.name, 60), username = oneLine(d.username, 40), password = String(d.password || '');
+  const row = code && await db.prepare("SELECT code_hash FROM setup_codes WHERE code_hash = ? AND expires_at > datetime('now')").bind(await sha256(code)).first();
+  if (!row) { await noteFailure(db, ip); return json({ ok: false, error: 'That setup code is not valid or has expired.' }, 401); }
+  if (!name || !/^[A-Za-z0-9._@-]{3,40}$/.test(username)) return json({ ok: false, error: 'Pick a username of 3 to 40 letters or numbers.' }, 400);
+  if (password.length < 10 || password.length > 200) return json({ ok: false, error: 'Use a password of 10 characters or more.' }, 400);
+  if (await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first()) return json({ ok: false, error: 'That username is taken. Pick another.' }, 400);
+  const { salt, hash } = await hashPassword(password);
+  const r = await db.prepare('INSERT INTO users (username, name, pass_hash, salt) VALUES (?, ?, ?, ?)').bind(username, name, hash, salt).run();
+  await db.prepare('DELETE FROM setup_codes WHERE code_hash = ?').bind(row.code_hash).run();
+  const token = await newSession(db, r.meta.last_row_id);
+  return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+}
+
+// ---------- data API (signed in only) ----------
+const CONTACT_COLS = 'id, kind, status, name, company, phone, email, address, service, source, urgent, follow_up, details, created_at, updated_at';
+const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.follow_up, j.details, j.created_at, j.updated_at, c.name AS contact_name, c.phone AS contact_phone';
+
+function contactFields(d, partial) {
+  const out = {};
+  const set = (k, v) => { if (!partial || k in d) out[k] = v; };
+  set('name', oneLine(d.name, 120));
+  set('company', orNull(oneLine(d.company, 120)));
+  set('phone', orNull(oneLine(d.phone, 40)));
+  set('email', orNull(oneLine(d.email, 160)));
+  set('address', orNull(oneLine(d.address, 240)));
+  set('service', orNull(oneLine(d.service, 60)));
+  set('source', orNull(oneLine(d.source, 60)));
+  set('details', orNull(clip(d.details, 2000)));
+  set('follow_up', dateOrNull(d.follow_up));
+  set('urgent', d.urgent ? 1 : 0);
+  if (!partial || 'kind' in d) out.kind = d.kind === 'customer' ? 'customer' : 'lead';
+  if (!partial || 'status' in d) out.status = LEAD_STATUSES.includes(d.status) ? d.status : 'new';
+  return out;
+}
+function jobFields(d, partial) {
+  const out = {};
+  const set = (k, v) => { if (!partial || k in d) out[k] = v; };
+  set('title', oneLine(d.title, 160));
+  set('service', orNull(oneLine(d.service, 60)));
+  if (!partial || 'status' in d) out.status = JOB_STATUSES.includes(d.status) ? d.status : 'quote';
+  if (!partial || 'amount' in d) { const n = parseFloat(String(d.amount ?? '').replace(/[$,\s]/g, '')); out.amount = Number.isFinite(n) ? Math.round(n * 100) / 100 : null; }
+  set('scheduled_for', dateOrNull(d.scheduled_for));
+  set('follow_up', dateOrNull(d.follow_up));
+  set('details', orNull(clip(d.details, 4000)));
+  return out;
+}
+async function update(db, table, id, fields) {
+  const keys = Object.keys(fields);
+  if (!keys.length) return;
+  await db.prepare(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = datetime('now') WHERE id = ?`).bind(...keys.map((k) => fields[k]), id).run();
+}
+async function insert(db, table, fields) {
+  const keys = Object.keys(fields);
+  const r = await db.prepare(`INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).bind(...keys.map((k) => fields[k])).run();
+  return r.meta.last_row_id;
+}
+const csvCell = (v) => {
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+async function api(req, db, user, parts, url) {
+  const m = req.method;
+  const [res, idStr, sub] = parts;
+  const id = idStr && /^\d+$/.test(idStr) ? Number(idStr) : null;
+  const body = m === 'POST' || m === 'PUT' ? await req.json().catch(() => ({})) : null;
+
+  if (res === 'me' && m === 'GET') return json({ ok: true, user: { username: user.username, name: user.name } });
+
+  if (res === 'logout' && m === 'POST') {
+    await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(user.token_hash).run();
+    return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie('', 0) });
+  }
+
+  if (res === 'dashboard' && m === 'GET') {
+    const today = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET();
+    const [fc, fj, nl, up, money, counts] = await db.batch([
+      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up IS NOT NULL AND follow_up <= ? AND NOT (kind = 'lead' AND status IN ('won','lost')) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.follow_up IS NOT NULL AND j.follow_up <= ? AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today),
+      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for >= ? AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for LIMIT 50`).bind(today),
+      db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?,1,7) THEN amount END),0) AS paid_month FROM jobs").bind(today),
+      db.prepare("SELECT COUNT(CASE WHEN kind='lead' AND status NOT IN ('won','lost') THEN 1 END) AS open_leads, COUNT(CASE WHEN kind='customer' THEN 1 END) AS customers FROM contacts"),
+    ]);
+    return json({ ok: true, today, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+  }
+
+  if (res === 'contacts') {
+    if (!id && m === 'GET') {
+      const kind = url.searchParams.get('kind') === 'customer' ? 'customer' : url.searchParams.get('kind') === 'lead' ? 'lead' : null;
+      const status = LEAD_STATUSES.includes(url.searchParams.get('status')) ? url.searchParams.get('status') : null;
+      const q = oneLine(url.searchParams.get('q'), 80);
+      const where = [], args = [];
+      if (kind) { where.push('kind = ?'); args.push(kind); }
+      if (status) { where.push('status = ?'); args.push(status); }
+      else if (kind === 'lead' && url.searchParams.get('status') !== 'all') where.push("status NOT IN ('won','lost')");
+      if (q) {
+        const like = `%${q.replace(/[%_]/g, '')}%`, dq = q.replace(/\D/g, '');
+        where.push("(name LIKE ? OR company LIKE ? OR phone LIKE ? OR email LIKE ? OR address LIKE ? OR details LIKE ?" + (dq.length >= 3 ? " OR replace(replace(replace(replace(replace(phone,'(',''),')',''),'-',''),' ',''),'.','') LIKE ?" : '') + ')');
+        args.push(like, like, like, like, like, like);
+        if (dq.length >= 3) args.push(`%${dq}%`);
+      }
+      const rows = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY urgent DESC, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, id DESC LIMIT 500`).bind(...args).all();
+      return json({ ok: true, contacts: rows.results });
+    }
+    if (!id && m === 'POST') {
+      const f = contactFields(body, false);
+      if (!f.name) return json({ ok: false, error: 'Add a name.' }, 400);
+      const newId = await insert(db, 'contacts', f);
+      const note = clip(body.note, 4000);
+      if (note) await db.prepare('INSERT INTO notes (contact_id, body, author) VALUES (?, ?, ?)').bind(newId, note, user.name || user.username).run();
+      return json({ ok: true, id: newId });
+    }
+    if (id && !sub && m === 'GET') {
+      const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(id).first();
+      if (!c) return json({ ok: false, error: 'Not found' }, 404);
+      const [jobs, notes] = await db.batch([
+        db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.contact_id = ? ORDER BY j.id DESC`).bind(id),
+        db.prepare('SELECT n.id, n.job_id, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? ORDER BY n.id DESC LIMIT 300').bind(id),
+      ]);
+      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results });
+    }
+    if (id && !sub && m === 'PUT') {
+      const f = contactFields(body, true);
+      if ('name' in f && !f.name) return json({ ok: false, error: 'Add a name.' }, 400);
+      if (f.status === 'won' && !('kind' in f)) f.kind = 'customer';
+      await update(db, 'contacts', id, f);
+      return json({ ok: true });
+    }
+    if (id && !sub && m === 'DELETE') {
+      await db.batch([
+        db.prepare('DELETE FROM notes WHERE contact_id = ?').bind(id),
+        db.prepare('DELETE FROM jobs WHERE contact_id = ?').bind(id),
+        db.prepare('DELETE FROM contacts WHERE id = ?').bind(id),
+      ]);
+      return json({ ok: true });
+    }
+    if (id && sub === 'notes' && m === 'POST') {
+      const b = clip(body.body, 4000);
+      if (!b) return json({ ok: false, error: 'Write a note first.' }, 400);
+      const jobId = /^\d+$/.test(String(body.job_id || '')) ? Number(body.job_id) : null;
+      await db.batch([
+        db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(id, jobId, b, user.name || user.username),
+        db.prepare("UPDATE contacts SET updated_at = datetime('now') WHERE id = ?").bind(id),
+      ]);
+      return json({ ok: true });
+    }
+  }
+
+  if (res === 'notes' && id && m === 'DELETE') {
+    await db.prepare('DELETE FROM notes WHERE id = ?').bind(id).run();
+    return json({ ok: true });
+  }
+
+  if (res === 'jobs') {
+    if (!id && m === 'GET') {
+      const st = url.searchParams.get('status');
+      let where = '', args = [];
+      if (JOB_STATUSES.includes(st)) { where = 'WHERE j.status = ?'; args = [st]; }
+      else if (st === 'open') where = "WHERE j.status IN ('quote','scheduled','in_progress')";
+      else if (st === 'owed') where = "WHERE j.status IN ('done','invoiced')";
+      const rows = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id ${where} ORDER BY CASE WHEN j.scheduled_for IS NULL THEN 1 ELSE 0 END, j.scheduled_for, j.id DESC LIMIT 500`).bind(...args).all();
+      return json({ ok: true, jobs: rows.results });
+    }
+    if (!id && m === 'POST') {
+      const cid = /^\d+$/.test(String(body.contact_id || '')) ? Number(body.contact_id) : null;
+      if (!cid || !(await db.prepare('SELECT id FROM contacts WHERE id = ?').bind(cid).first())) return json({ ok: false, error: 'Pick who the job is for.' }, 400);
+      const f = jobFields(body, false);
+      if (!f.title) return json({ ok: false, error: 'Give the job a short title.' }, 400);
+      f.contact_id = cid;
+      const newId = await insert(db, 'jobs', f);
+      return json({ ok: true, id: newId });
+    }
+    if (id && m === 'GET') {
+      const j = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(id).first();
+      if (!j) return json({ ok: false, error: 'Not found' }, 404);
+      const notes = await db.prepare('SELECT id, body, author, created_at FROM notes WHERE job_id = ? ORDER BY id DESC').bind(id).all();
+      return json({ ok: true, job: j, notes: notes.results });
+    }
+    if (id && m === 'PUT') {
+      const f = jobFields(body, true);
+      if ('title' in f && !f.title) return json({ ok: false, error: 'Give the job a short title.' }, 400);
+      await update(db, 'jobs', id, f);
+      if (['scheduled', 'in_progress', 'done', 'invoiced', 'paid'].includes(f.status)) {
+        await db.prepare("UPDATE contacts SET kind = 'customer', status = 'won', updated_at = datetime('now') WHERE id = (SELECT contact_id FROM jobs WHERE id = ?) AND kind = 'lead'").bind(id).run();
+      }
+      return json({ ok: true });
+    }
+    if (id && m === 'DELETE') {
+      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
+      return json({ ok: true });
+    }
+  }
+
+  if (res === 'export' && m === 'GET') {
+    const rows = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts ORDER BY id`).all();
+    const cols = ['id', 'kind', 'status', 'name', 'company', 'phone', 'email', 'address', 'service', 'source', 'follow_up', 'details', 'created_at', 'updated_at'];
+    const csv = [cols.join(',')].concat(rows.results.map((r) => cols.map((c) => csvCell(r[c])).join(','))).join('\r\n');
+    return new Response(csv, { headers: withSec({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="jj-crm-contacts-${todayET()}.csv"` }) });
+  }
+
+  if (res === 'password' && m === 'POST') {
+    const u = await db.prepare('SELECT pass_hash, salt FROM users WHERE id = ?').bind(user.id).first();
+    if (!safeEqual(await pbkdf2(String(body.current || ''), unb64(u.salt)), u.pass_hash)) return json({ ok: false, error: 'Your current password is not right.' }, 400);
+    const pw = String(body.password || '');
+    if (pw.length < 10 || pw.length > 200) return json({ ok: false, error: 'Use a new password of 10 characters or more.' }, 400);
+    const { salt, hash } = await hashPassword(pw);
+    await db.batch([
+      db.prepare('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?').bind(hash, salt, user.id),
+      db.prepare('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?').bind(user.id, user.token_hash),
+    ]);
+    return json({ ok: true });
+  }
+
+  if (res === 'users') {
+    if (m === 'GET') {
+      const rows = await db.prepare('SELECT id, username, name, created_at FROM users ORDER BY id').all();
+      return json({ ok: true, users: rows.results, me: user.id });
+    }
+    if (m === 'POST') {
+      const name = oneLine(body.name, 60), username = oneLine(body.username, 40), pw = String(body.password || '');
+      if (!name || !/^[A-Za-z0-9._@-]{3,40}$/.test(username)) return json({ ok: false, error: 'Add a name and a username of 3 to 40 letters or numbers.' }, 400);
+      if (pw.length < 10 || pw.length > 200) return json({ ok: false, error: 'Use a password of 10 characters or more.' }, 400);
+      if (await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first()) return json({ ok: false, error: 'That username is taken.' }, 400);
+      const { salt, hash } = await hashPassword(pw);
+      await db.prepare('INSERT INTO users (username, name, pass_hash, salt) VALUES (?, ?, ?, ?)').bind(username, name, hash, salt).run();
+      return json({ ok: true });
+    }
+    if (id && m === 'DELETE') {
+      if (id === user.id) return json({ ok: false, error: 'You cannot remove yourself.' }, 400);
+      await db.batch([db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(id), db.prepare('DELETE FROM users WHERE id = ?').bind(id)]);
+      return json({ ok: true });
+    }
+  }
+
+  return json({ ok: false, error: 'Not found' }, 404);
+}
+
+// ---------- router ----------
+export async function handle(context) {
+  const { request: req, env } = context;
+  const url = new URL(req.url);
+  let path = url.pathname.replace(/\/+$/, '');
+  if (!path.startsWith('/crm')) return new Response('Not found', { status: 404 });
+  path = path.slice(4); // after /crm
+  if (url.pathname === '/crm') return redirect('/crm/');
+  const db = env.DB;
+  if (!db) return text('The CRM database is not connected yet.', 'text/plain; charset=utf-8', 503);
+
+  // Public bits: sign-in page, setup page, and their files (no customer data in any of them).
+  if (path === '/login' && req.method === 'GET') return text(LOGIN_HTML('login'), 'text/html; charset=utf-8');
+  if (path === '/setup' && req.method === 'GET') return text(LOGIN_HTML('setup'), 'text/html; charset=utf-8');
+  if (path === '/login.js') return text(LOGIN_JS, 'text/javascript; charset=utf-8');
+  if (path === '/app.css') return text(APP_CSS, 'text/css; charset=utf-8');
+  if (path === '/manifest.webmanifest') return text(MANIFEST, 'application/manifest+json');
+
+  const isApi = path.startsWith('/api/');
+  if (isApi && req.method !== 'GET' && req.headers.get('X-CRM') !== '1') return json({ ok: false, error: 'Bad request' }, 400);
+  if (path === '/api/login' && req.method === 'POST') return handleLogin(req, db);
+  if (path === '/api/setup' && req.method === 'POST') return handleSetup(req, db);
+
+  // Everything below needs a signed-in session.
+  const user = await currentUser(req, db);
+  if (!user) return isApi ? json({ ok: false, error: 'signed_out' }, 401) : redirect('/crm/login');
+
+  if (path === '' || path === '/index.html') return text(APP_HTML, 'text/html; charset=utf-8');
+  if (path === '/app.js') return text(APP_JS, 'text/javascript; charset=utf-8');
+  if (isApi) {
+    try { return await api(req, db, user, path.slice(5).split('/'), url); }
+    catch (e) { console.log('crm api error', e && e.message); return json({ ok: false, error: 'Something went wrong. Try again.' }, 500); }
+  }
+  return redirect('/crm/');
+}

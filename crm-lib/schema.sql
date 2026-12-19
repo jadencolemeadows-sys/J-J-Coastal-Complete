@@ -1,0 +1,43 @@
+CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL COLLATE NOCASE, name TEXT, pass_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS sessions (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS setup_codes (code_hash TEXT PRIMARY KEY, expires_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS login_attempts (id INTEGER PRIMARY KEY, ip TEXT, at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS contacts (
+  id INTEGER PRIMARY KEY,
+  kind TEXT NOT NULL DEFAULT 'lead',
+  status TEXT NOT NULL DEFAULT 'new',
+  name TEXT NOT NULL,
+  company TEXT, phone TEXT, email TEXT, address TEXT,
+  service TEXT, source TEXT,
+  urgent INTEGER NOT NULL DEFAULT 0,
+  follow_up TEXT,
+  details TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS contacts_kind ON contacts(kind, status);
+CREATE INDEX IF NOT EXISTS contacts_follow ON contacts(follow_up);
+CREATE TABLE IF NOT EXISTS jobs (
+  id INTEGER PRIMARY KEY,
+  contact_id INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  service TEXT,
+  status TEXT NOT NULL DEFAULT 'quote',
+  amount REAL,
+  scheduled_for TEXT,
+  follow_up TEXT,
+  details TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS jobs_contact ON jobs(contact_id);
+CREATE INDEX IF NOT EXISTS jobs_status ON jobs(status);
+CREATE TABLE IF NOT EXISTS notes (
+  id INTEGER PRIMARY KEY,
+  contact_id INTEGER NOT NULL,
+  job_id INTEGER,
+  body TEXT NOT NULL,
+  author TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS notes_contact ON notes(contact_id);

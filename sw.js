@@ -1,5 +1,5 @@
 // J&J Coastal Complete: offline support for the home-screen app
-const V = 'jj-v9';
+const V = 'jj-v10';
 const CORE = ['/', '/offline.html', '/styles.css', '/assets/icons/icon-192.png'];
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(V).then(c => c.addAll(CORE)).then(() => self.skipWaiting()));
@@ -9,7 +9,7 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const r = e.request, u = new URL(r.url);
-  if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/')) return;
+  if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/api/') || u.pathname.startsWith('/crm')) return;
   if (r.mode === 'navigate') {
     e.respondWith(fetch(r).then(res => {
       const copy = res.clone(); caches.open(V).then(c => c.put(r, copy)); return res;

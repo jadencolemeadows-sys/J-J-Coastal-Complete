@@ -38,3 +38,11 @@ The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-comp
 - Every service, area and home page has a questions-and-answers section, and the same questions are in each page's FAQ schema. `more_faqs.py` adds the standard ones (come to me, price, areas, hours, emergencies, who does the work) to any new page.
 - `robots.txt` names the main AI crawlers and lets all of them in.
 - The long hex-named `.txt` file at the root is the IndexNow key. It lets the site tell Bing (which feeds ChatGPT search and Copilot) about new or changed pages. Don't delete or rename it.
+
+## Private CRM (/crm/)
+
+- `/crm/` is a private, sign-in-only CRM for leads, customers, jobs and quotes, follow-ups and notes. It is not linked from the public site, is marked `noindex`, and every page and data call needs a signed-in session.
+- Code: `functions/crm/` (routes) and `crm-lib/` (server, lead saving, screens). After editing anything in `crm-lib/src/`, run `python3 -I crm-lib/build.py` to rebuild `crm-lib/ui.js`.
+- Data: Cloudflare D1 database `jj-coastal-crm`, bound as `DB` in `wrangler.toml`. Table layout: `crm-lib/schema.sql`.
+- The job request forms and the emergency form also save each request as a lead (`crm-lib/leads.js`). The visitor sees the same thing as before.
+- First sign-in uses a one-time setup code at `/crm/setup`; after that, people are added under Settings in the CRM.

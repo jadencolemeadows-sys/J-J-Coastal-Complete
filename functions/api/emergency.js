@@ -5,6 +5,8 @@
 //   EMERGENCY_TO    - where requests go (default: the business email on the site)
 //   EMERGENCY_FROM  - sender, once a domain is verified in Resend (default: Resend's test sender)
 
+import { saveLead } from '../../crm-lib/leads.js';
+
 const DEFAULT_TO = 'jadencolemeadows@gmail.com';
 const DEFAULT_FROM = 'J&J Coastal Website <onboarding@resend.dev>';
 const MAX_BODY = 12 * 1024 * 1024;
@@ -30,6 +32,19 @@ export async function onRequestPost({ request, env }) {
     vehicle: oneLine(d.vehicle, 100), what: clip(d.what, 2000), page: oneLine(d.page, 100),
   };
   if (!f.name || !f.phone || !f.location || !f.what) return json({ ok: false, error: 'missing_fields' }, 400);
+  {
+    const service = f.kind === 'Home' ? 'Handyman / home' : f.kind === 'Boat or jet ski' ? 'Marine' : 'Mobile mechanic';
+    const lines = [`Needs help with: ${f.kind}`];
+    if (f.vehicle && f.kind !== 'Home') lines.push(`Year, make, model: ${f.vehicle}`);
+    lines.push(`Where: ${f.location}`, `What is wrong: ${f.what}`);
+    const nphotos = (Array.isArray(d.photos) ? d.photos : []).length;
+    if (nphotos) lines.push(`Photos sent with the email: ${Math.min(nphotos, 3)}`);
+    await saveLead(env, {
+      name: f.name, phone: f.phone, address: f.location, service, source: 'Emergency form', urgent: true,
+      summary: ['EMERGENCY', f.vehicle, f.what].filter(Boolean).join(' - '),
+      note: `EMERGENCY request from the website (${f.page || '/emergency/'})\n\n` + lines.join('\n'),
+    });
+  }
   if (!env.RESEND_API_KEY) return json({ ok: false, error: 'not_configured' }, 503);
 
   const attachments = [];
