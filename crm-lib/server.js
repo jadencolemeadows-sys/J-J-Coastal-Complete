@@ -634,6 +634,41 @@ async function api(req, db, user, parts, url, env) {
     return json({ ok: true, people: people.results, jobs: jobs.results });
   }
 
+  if (res === 'stripe') {
+    if (!isOwner) return json({ ok: false, error: 'Only the owner can set up payments.' }, 403);
+    if (!idStr && m === 'GET') {
+      const key = await stripeKey(db, env);
+      const wh = await db.prepare("SELECT value FROM settings WHERE key = 'stripe_wh_url'").first();
+      return json({ ok: true, connected: !!key, key_end: key ? key.slice(-4) : '', live: key ? /_live_/.test(key) : false, webhook: wh ? wh.value : '' });
+    }
+    if (!idStr && m === 'PUT') {
+      const key = oneLine(body.key, 300);
+      if (!/^(rk|sk)_(live|test)_[A-Za-z0-9]+$/.test(key)) return json({ ok: false, error: 'Paste the restricted key from Stripe. It starts with rk_live_.' }, 400);
+      const chk = await stripe(key, '/payment_links', { limit: 1 }, 'GET');
+      if (!chk.ok) return json({ ok: false, error: chk.status === 401 ? 'Stripe did not accept that key.' : chk.status === 403 ? 'That key is missing a permission. Give it Payment Links, Prices, Products and Webhook Endpoints write, and Checkout Sessions read.' : (chk.error || 'Stripe did not answer. Try again.') }, 400);
+      await db.prepare("INSERT INTO settings (key, value) VALUES ('stripe_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(await seal(db, env, key)).run();
+      const hookUrl = url.origin + '/crm/stripe/webhook';
+      const old = await db.prepare("SELECT value FROM settings WHERE key = 'stripe_wh_id'").first();
+      if (old) await stripe(key, '/webhook_endpoints/' + encodeURIComponent(old.value), null, 'DELETE');
+      const wh = await stripe(key, '/webhook_endpoints', { url: hookUrl, enabled_events: ['checkout.session.completed', 'checkout.session.async_payment_succeeded'], description: 'J&J CRM: marks invoices paid' });
+      if (wh.ok && wh.data.secret) {
+        await db.batch([
+          db.prepare("INSERT INTO settings (key, value) VALUES ('stripe_whsec', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(await seal(db, env, wh.data.secret)),
+          db.prepare("INSERT INTO settings (key, value) VALUES ('stripe_wh_id', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(wh.data.id),
+          db.prepare("INSERT INTO settings (key, value) VALUES ('stripe_wh_url', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(hookUrl),
+        ]);
+      }
+      return json({ ok: true, webhook: wh.ok, live: /_live_/.test(key) });
+    }
+    if (!idStr && m === 'DELETE') {
+      const key = await stripeKey(db, env);
+      const old = await db.prepare("SELECT value FROM settings WHERE key = 'stripe_wh_id'").first();
+      if (key && old) await stripe(key, '/webhook_endpoints/' + encodeURIComponent(old.value), null, 'DELETE');
+      await db.prepare("DELETE FROM settings WHERE key IN ('stripe_key','stripe_whsec','stripe_wh_id','stripe_wh_url')").run();
+      return json({ ok: true });
+    }
+    if (idStr === 'sync' && m === 'POST') { await db.prepare("DELETE FROM settings WHERE key = 'stripe_synced_at'").run(); await stripeSyncOpen(db, env); return json({ ok: true }); }
+  }
   if (res === 'bank') {
     if (!isOwner) return json({ ok: false, error: 'Only the owner can see banking.' }, 403);
     const row = await db.prepare("SELECT value FROM settings WHERE key = 'mercury_token'").first();
@@ -970,6 +1005,7 @@ async function api(req, db, user, parts, url, env) {
   if (res === 'invoices') {
     const today = todayET();
     if (!id && m === 'GET') {
+      if (!isTech) await stripeSyncOpen(db, env).catch(() => {});
       const st = url.searchParams.get('status') || 'open';
       const where = [], args = [];
       if (st === 'open') where.push("i.status IN ('draft','sent')");
@@ -1040,6 +1076,11 @@ async function api(req, db, user, parts, url, env) {
       }
       if (sub === 'send' && m === 'POST') {
         if (inv.status === 'paid' || inv.status === 'void') return json({ ok: false, error: 'This invoice is closed.' }, 400);
+        let stripeNote = null;
+        if (!inv.pay_link && inv.total > 0) {
+          const sl = await stripePayLink(db, env, inv, url.origin);
+          if (sl.ok) stripeNote = 'made'; else if (!sl.skipped) stripeNote = sl.error;
+        }
         const via = body.via === 'text' ? 'text' : body.via === 'link' ? 'link' : 'email';
         if (via === 'email' && !inv.contact_email) return json({ ok: false, error: 'This customer has no email. Add one, or send it by text.' }, 400);
         if (via === 'text' && !inv.contact_phone) return json({ ok: false, error: 'This customer has no phone number. Add one, or send it by email.' }, 400);
@@ -1053,7 +1094,7 @@ async function api(req, db, user, parts, url, env) {
           stmts.push(db.prepare("UPDATE contacts SET kind = 'customer', status = 'won', won_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND kind = 'lead'").bind(inv.contact_id));
         }
         await db.batch(stmts);
-        return json({ ok: true });
+        return json({ ok: true, stripe: stripeNote });
       }
       if (sub === 'paid' && m === 'POST') {
         if (inv.status === 'void') return json({ ok: false, error: 'This invoice was voided.' }, 400);
@@ -1068,6 +1109,7 @@ async function api(req, db, user, parts, url, env) {
       if (sub === 'void' && m === 'POST') {
         if (inv.status === 'paid') return json({ ok: false, error: 'This invoice is already paid.' }, 400);
         await db.prepare("UPDATE invoices SET status = 'void', updated_at = datetime('now') WHERE id = ?").bind(id).run();
+        if (inv.stripe_link) { const key = await stripeKey(db, env); if (key) await stripe(key, '/payment_links/' + encodeURIComponent(inv.stripe_link), { active: false }); }
         return json({ ok: true });
       }
       if (!sub && m === 'DELETE') {
@@ -1767,7 +1809,7 @@ async function applyJarvis(db, user, acts) {
 }
 
 // ---------- invoices ----------
-const INV_COLS = 'i.id, i.number, i.contact_id, i.job_id, i.status, i.items, i.subtotal, i.tax_rate, i.tax, i.total, i.due_date, i.notes, i.pay_link, i.token, i.business, i.created_by, i.paid_method, i.created_at, i.updated_at, i.sent_at, i.paid_at, i.reminded_at, i.remind_count, c.name AS contact_name, c.company AS contact_company, c.email AS contact_email, c.phone AS contact_phone, c.address AS contact_address, j.title AS job_title, j.location AS job_location';
+const INV_COLS = 'i.id, i.number, i.contact_id, i.job_id, i.status, i.items, i.subtotal, i.tax_rate, i.tax, i.total, i.due_date, i.notes, i.pay_link, i.stripe_link, i.token, i.business, i.created_by, i.paid_method, i.created_at, i.updated_at, i.sent_at, i.paid_at, i.reminded_at, i.remind_count, c.name AS contact_name, c.company AS contact_company, c.email AS contact_email, c.phone AS contact_phone, c.address AS contact_address, j.title AS job_title, j.location AS job_location';
 const cents = (n) => Math.round(n * 100) / 100;
 const money2 = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function invItems(list) {
@@ -1793,7 +1835,11 @@ function addDays(d, n) { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.ge
 const hesc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const niceDate = (d) => (isDate(d) ? new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' }) : '');
 
-async function invoicePage(db, token) {
+async function invoicePage(db, token, env) {
+  if (env) {
+    const pre = await db.prepare("SELECT id, number, contact_id, job_id, total, status, stripe_link FROM invoices WHERE token = ? AND status = 'sent' AND stripe_link IS NOT NULL").bind(token).first();
+    if (pre) await stripeSync(db, env, pre).catch(() => {});
+  }
   const inv = await db.prepare(`SELECT ${INV_COLS} FROM invoices i JOIN contacts c ON c.id = i.contact_id LEFT JOIN jobs j ON j.id = i.job_id WHERE i.token = ? AND i.status IN ('sent','paid')`).bind(token).first();
   const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${hesc(title)}</title><style>
 body{margin:0;background:#f5f6f8;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1f2328}
@@ -2088,7 +2134,7 @@ export async function handle(context) {
   if (path === '/manifest.webmanifest') return text(MANIFEST, 'application/manifest+json');
   // Customer invoice page: only reachable with the invoice's long random link, and only once it has been sent.
   const im = /^\/i\/([0-9a-f]{32})$/.exec(path);
-  if (im && req.method === 'GET') return invoicePage(db, im[1]);
+  if (im && req.method === 'GET') return invoicePage(db, im[1], env);
   const qm = /^\/q\/([0-9a-f]{32})(?:\/(approve|decline))?$/.exec(path);
   if (qm && req.method === 'GET' && !qm[2]) return quotePage(db, qm[1]);
   if (qm && req.method === 'POST' && qm[2]) return quoteAction(req, db, qm[1], qm[2]);
@@ -2098,6 +2144,7 @@ export async function handle(context) {
 
   // Website forms on the live J&J site forward each request here, so it lands in the CRM as a lead.
   if (path === '/intake' && req.method === 'POST') return intake(req, db, env);
+  if (path === '/stripe/webhook' && req.method === 'POST') return stripeWebhook(req, db, env);
   if (path.startsWith('/twilio/') && req.method === 'POST') return twilioWebhook(req, db, env, path, context);
   const isApi = path.startsWith('/api/');
   if (isApi && req.method !== 'GET' && req.headers.get('X-CRM') !== '1') return json({ ok: false, error: 'Bad request' }, 400);
@@ -2138,4 +2185,103 @@ async function runImport(db, url) {
   await db.prepare("DELETE FROM settings WHERE key = 'import_key'").run();
   await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('import_intro_done', datetime('now'))").run();
   return text(`Imported ${done} statements.`, 'text/plain; charset=utf-8');
+}
+
+
+// ---------- Stripe: pay links on invoices (card and bank transfer). Read: checkout sessions. Never moves money out. ----------
+function stripeForm(obj, prefix, out) {
+  out = out || [];
+  for (const [k, v] of Object.entries(obj)) {
+    const key = prefix ? `${prefix}[${k}]` : k;
+    if (v == null) continue;
+    if (Array.isArray(v)) v.forEach((x, i) => (typeof x === 'object' ? stripeForm(x, `${key}[${i}]`, out) : out.push([`${key}[${i}]`, String(x)])));
+    else if (typeof v === 'object') stripeForm(v, key, out);
+    else out.push([key, String(v)]);
+  }
+  return out;
+}
+async function stripe(key, path, params, method) {
+  method = method || (params ? 'POST' : 'GET');
+  const qs = params ? new URLSearchParams(stripeForm(params)).toString() : '';
+  try {
+    const r = await fetch('https://api.stripe.com/v1' + path + (method === 'GET' && qs ? '?' + qs : ''), {
+      method, headers: { Authorization: 'Bearer ' + key, ...(method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+      body: method === 'POST' ? qs : undefined,
+    });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, data, error: data && data.error ? data.error.message : null };
+  } catch (e) { return { ok: false, status: 0, data: {}, error: 'Stripe did not answer.' }; }
+}
+async function stripeKey(db, env) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'stripe_key'").first();
+  if (!row) return null;
+  try { return await unseal(db, env, row.value); } catch { return null; }
+}
+async function stripePayLink(db, env, inv, origin) {
+  const key = await stripeKey(db, env);
+  if (!key) return { ok: false, skipped: true };
+  const cents100 = Math.round(Number(inv.total) * 100);
+  if (!(cents100 >= 50)) return { ok: false, error: 'Stripe needs at least $0.50.' };
+  const who = inv.contact_company && inv.contact_company !== inv.contact_name ? inv.contact_company : inv.contact_name;
+  const price = await stripe(key, '/prices', { currency: 'usd', unit_amount: cents100, product_data: { name: `Invoice ${inv.number} from ${inv.business || 'J&J Coastal Complete'}`.slice(0, 250) } });
+  if (!price.ok) return { ok: false, error: price.error || 'Stripe would not make the price.' };
+  const base = { line_items: [{ price: price.data.id, quantity: 1 }], metadata: { crm_invoice: String(inv.id), invoice_number: inv.number },
+    payment_intent_data: { description: `Invoice ${inv.number}${who ? ' for ' + who : ''}`.slice(0, 300), metadata: { crm_invoice: String(inv.id) } },
+    after_completion: { type: 'redirect', redirect: { url: `${origin}/crm/i/${inv.token}` } } };
+  let link = await stripe(key, '/payment_links', { ...base, payment_method_types: ['card', 'us_bank_account'], restrictions: { completed_sessions: { limit: 1 } } });
+  if (!link.ok) link = await stripe(key, '/payment_links', base);
+  if (!link.ok) return { ok: false, error: link.error || 'Stripe would not make the pay link.' };
+  await db.prepare('UPDATE invoices SET pay_link = ?, stripe_link = ?, updated_at = datetime(\'now\') WHERE id = ?').bind(link.data.url, link.data.id, inv.id).run();
+  return { ok: true, url: link.data.url };
+}
+async function stripeMarkPaid(db, inv, s) {
+  if (!inv || inv.status !== 'sent') return false;
+  const amt = Math.round(Number(s.amount_total || 0)) / 100;
+  const who = (s.customer_details && s.customer_details.name) || '';
+  await db.batch([
+    db.prepare("UPDATE invoices SET status = 'paid', paid_method = 'Stripe', paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'sent'").bind(inv.id),
+    db.prepare("INSERT OR IGNORE INTO payments (source, amount, sender, paid_on, memo, ext_id, contact_id, invoice_id, status) VALUES ('Stripe', ?, ?, date('now'), ?, ?, ?, ?, 'confirmed')").bind(amt || inv.total, who || null, `Invoice ${inv.number}`, 'stripe:' + s.id, inv.contact_id, inv.id),
+    db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(inv.contact_id, inv.job_id, `Invoice ${inv.number} paid online through Stripe (${money2(amt || inv.total)}). Stripe sends it to your bank on your payout schedule.`, 'Stripe'),
+  ]);
+  if (inv.job_id) await db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND status IN ('draft','sent'))").bind(inv.job_id, inv.job_id).run();
+  return true;
+}
+// Looks up a sent invoice's Stripe pay link and marks it paid when a payment went through.
+async function stripeSync(db, env, inv, key) {
+  if (!inv || inv.status !== 'sent' || !inv.stripe_link) return false;
+  key = key || await stripeKey(db, env);
+  if (!key) return false;
+  const r = await stripe(key, '/checkout/sessions', { payment_link: inv.stripe_link, limit: 10 }, 'GET');
+  if (!r.ok) return false;
+  const paid = (r.data.data || []).find((x) => x.payment_status === 'paid');
+  return paid ? stripeMarkPaid(db, inv, paid) : false;
+}
+async function stripeSyncOpen(db, env) {
+  const last = await db.prepare("SELECT value FROM settings WHERE key = 'stripe_synced_at'").first();
+  if (last && Date.now() - Number(last.value) < 120000) return;
+  await db.prepare("INSERT INTO settings (key, value) VALUES ('stripe_synced_at', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(Date.now())).run();
+  const key = await stripeKey(db, env);
+  if (!key) return;
+  const open = await db.prepare("SELECT id, number, contact_id, job_id, total, status, stripe_link FROM invoices WHERE status = 'sent' AND stripe_link IS NOT NULL ORDER BY id DESC LIMIT 15").all();
+  for (const inv of open.results) await stripeSync(db, env, inv, key);
+}
+async function stripeWebhook(req, db, env) {
+  const raw = await req.text();
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'stripe_whsec'").first();
+  if (!row) return new Response('not set', { status: 400 });
+  let secret; try { secret = await unseal(db, env, row.value); } catch { return new Response('not set', { status: 400 }); }
+  const sig = req.headers.get('Stripe-Signature') || '';
+  const t = (/(?:^|,)t=(\d+)/.exec(sig) || [])[1];
+  const v1s = [...sig.matchAll(/(?:^|,)v1=([0-9a-f]+)/g)].map((x) => x[1]);
+  if (!t || !v1s.length || Math.abs(Date.now() / 1000 - Number(t)) > 600) return new Response('bad signature', { status: 400 });
+  const k = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = [...new Uint8Array(await crypto.subtle.sign('HMAC', k, enc.encode(`${t}.${raw}`)))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (!v1s.includes(mac)) return new Response('bad signature', { status: 400 });
+  let ev; try { ev = JSON.parse(raw); } catch { return new Response('bad json', { status: 400 }); }
+  const s = ev && ev.data && ev.data.object;
+  if (s && s.object === 'checkout.session' && s.payment_status === 'paid' && s.payment_link) {
+    const inv = await db.prepare('SELECT id, number, contact_id, job_id, total, status, stripe_link FROM invoices WHERE stripe_link = ?').bind(s.payment_link).first();
+    await stripeMarkPaid(db, inv, s);
+  }
+  return new Response('ok');
 }

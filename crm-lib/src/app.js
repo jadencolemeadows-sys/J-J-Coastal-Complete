@@ -514,8 +514,8 @@
   function settings() {
     setTab('settings');
     var tech = ME.role === 'tech', owner = ME.role === 'owner';
-    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings'), textingSettings()]).then(function (r) {
-      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4];
+    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings'), textingSettings(), stripeSettings()]).then(function (r) {
+      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4] + r[5];
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
@@ -533,7 +533,7 @@
       [].forEach.call(view.querySelectorAll('form.auto'), function (f) {
         f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
       });
-      hookTextingSettings();
+      hookTextingSettings(); hookStripeSettings();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       if (!tech) api('pipelines').then(function (P) {
@@ -909,6 +909,24 @@
           '<button class="btn solid wide" type="submit">' + (t.configured ? 'Save changes' : 'Connect texting') + '</button></form>' : '') + '</section>';
     }).catch(function () { return ''; });
   }
+  function stripeSettings() {
+    if (ME.role !== 'owner') return Promise.resolve('');
+    return api('stripe').then(function (t) {
+      return '<section class="card" id="stripecard"><h2>Card and bank payments (Stripe)</h2>' +
+        (t.connected ? '<p>Connected' + (t.live ? '' : ' in <b>test mode</b>') + ' (key ending ' + esc(t.key_end) + '). Every invoice you send gets a Pay button for card or bank transfer, and it marks itself paid when the money comes in' + (t.webhook ? '' : ' (checked each time you open Invoices)') + '.</p><div class="acts"><button class="btn" id="stsync">Check for payments now</button><button class="btn" id="stoff">Disconnect Stripe</button></div>' :
+          '<p class="muted small">Paste a restricted key from Stripe. It can make pay links and read payments, but it can never move money out. Stripe sends payments to the bank account set in your Stripe payout settings.</p>') +
+        '<form id="stf" class="form"><label>Stripe restricted key<input name="key" type="password" maxlength="300" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'rk_live_...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace key' : 'Connect Stripe') + '</button></form></section>';
+    }).catch(function () { return ''; });
+  }
+  function hookStripeSettings() {
+    var f = document.getElementById('stf'); if (!f) return;
+    f.addEventListener('submit', function (e) {
+      e.preventDefault(); var b = formData(f), btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking with Stripe...';
+      api('stripe', { method: 'PUT', body: b }).then(function (r) { toast(r.webhook ? 'Stripe connected' : 'Stripe connected. Payments get checked when you open Invoices.'); return settings(); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Connect Stripe'; fail(err); });
+    });
+    var off = document.getElementById('stoff'); if (off) off.addEventListener('click', function () { if (!confirm('Disconnect Stripe? Invoices you already sent keep their pay buttons.')) return; api('stripe', { method: 'DELETE' }).then(settings).catch(fail); });
+    var sy = document.getElementById('stsync'); if (sy) sy.addEventListener('click', function () { sy.disabled = true; api('stripe/sync', { method: 'POST' }).then(function () { toast('Checked'); sy.disabled = false; }).catch(function (e) { sy.disabled = false; fail(e); }); });
+  }
   function hookTextingSettings() {
     var f = document.getElementById('twf'); if (!f) return;
     f.addEventListener('submit', function (e) {
@@ -1018,7 +1036,8 @@
           if (!(x.total > 0)) throw new Error('The total is $0. Add a price first.');
           var first = String(x.contact_name || '').split(' ')[0];
           var msg = 'Hi ' + first + ', here is your invoice ' + x.number + ' from J&J for ' + money(x.total) + (x.due_date ? ', due ' + nice(x.due_date) : '') + ': ' + link + '\n\nThank you,\nJaden';
-          return api('invoices/' + v.id + '/send', { method: 'POST', body: { via: via } }).then(function () {
+          return api('invoices/' + v.id + '/send', { method: 'POST', body: { via: via } }).then(function (sr) {
+            if (sr && sr.stripe && sr.stripe !== 'made') toast('Sent, but Stripe could not add the card pay button: ' + sr.stripe, true);
             if (via === 'email') window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(x.contact_email) + '&su=' + encodeURIComponent('Invoice ' + x.number + ' from J&J') + '&body=' + encodeURIComponent(msg.replace(': ' + link, '.\n\nView and pay it here: ' + link)), '_blank', 'noopener');
             else if (via === 'text') location.href = smsLink(x.contact_phone, msg);
             else if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link copied'); }).catch(function () { prompt('Copy this link', link); });
