@@ -159,7 +159,7 @@
       }
       var follow = d.follow_contacts.map(contactRow).join('') + d.follow_jobs.map(jobRow).join('');
       view.innerHTML =
-        '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet or paste a list</span></a><a class="bigbtn alt" href="#/addleads"><b>Scan a county</b><span>Find businesses on the map</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add a lead</b><span>One person or business</span></a></div>' +
+        '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet or paste a list</span></a><a class="bigbtn alt" href="#/addleads"><b>Scan a county</b><span>Find businesses on the map</span></a><a class="bigbtn alt" href="#/tracker"><b>Job tracker</b><span>Map, ETA, who is on the way</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add a lead</b><span>One person or business</span></a></div>' +
         tasksCard(d.tasks || []) +
         '<div class="stats">' +
         '<a class="stat" href="#/leads"><b>' + d.counts.open_leads + '</b><span>Open leads</span></a>' +
@@ -849,6 +849,7 @@
           (cold ? '<p class="muted small">This is a cold contact who has not texted you or agreed to texts. Email them first.</p>' : '') + (d.texting ? '' : '<p class="muted small">Texting connects once your Twilio details are in Settings.</p>') + '</form>') +
         '<div class="acts pad">' + (c.phone ? '<a class="btn" href="tel:' + esc(tel(c.phone)) + '">Call from my phone</a>' : '') + (d.texting && c.phone ? '<button class="btn" id="bizcall">Call from the business line</button>' : '') + '<button class="btn" id="askj">Ask Jarvis for a reply</button></div>';
       var chat = document.getElementById('chat'); chat.scrollTop = chat.scrollHeight;
+      api('textaddr?contact_id=' + c.id).then(function (x) { if (!x.addresses.length) return; var box = document.createElement('section'); box.className = 'card'; box.innerHTML = '<h2>Address they texted</h2>' + addrCard(x.addresses[0]); var chatEl = document.getElementById('chat'); if (chatEl) chatEl.parentNode.insertBefore(box, chatEl.nextSibling); hookAddr(box); }).catch(function () {});
       var tf = document.getElementById('tform');
       try { var dr = sessionStorage.getItem('jjcrm_draft_' + c.id); if (dr && tf) { tf.querySelector('[name=body]').value = dr; sessionStorage.removeItem('jjcrm_draft_' + c.id); } } catch (e) {}
       if (tf) tf.addEventListener('submit', function (e) {
@@ -1315,11 +1316,28 @@
     if (h) h.addEventListener('click', function () { h.disabled = true; go('here', 'Marked on site'); });
     if (c) c.addEventListener('click', function () { go('cancel', 'Cleared'); });
   }
+  function addrCard(a) {
+    var q = a.lat != null ? a.lat + ',' + a.lng : a.address, best = (a.eta || [])[0];
+    var etaMsg = best ? 'Hi' + (/^Text from/.test(a.contact_name || '') ? '' : ' ' + String(a.contact_name || '').split(' ')[0]) + ', thanks, we got your address (' + a.address + '). Our closest tech is about ' + best.min + ' minutes away. I will confirm your time shortly. - Jaden' : '';
+    return '<div class="addrc"><div class="row"><div class="row-main"><a href="#/texts/' + a.contact_id + '"><b>' + esc(a.contact_name) + '</b></a><span class="sub">' + esc(a.address) + ' · texted ' + esc(when(a.created_at)) + '</span>' +
+      (a.lat == null ? '<span class="sub">Could not pin this address exactly. Check the map before you go.</span>' : '') +
+      ((a.eta || []).length ? '<span class="sub">' + a.eta.map(function (e) { return esc((e.from === 'tech' ? e.who : 'From the shop') + ': about ' + e.min + ' min, ' + e.mi + ' mi' + (e.src === 'google' ? ' (Google drive time)' : '')); }).join('<br>') + '</span>' : '') +
+      (a.eta_sent_at ? '<span class="sub">ETA text sent automatically ' + esc(when(a.eta_sent_at)) + '.</span>' : '') + '</div></div>' +
+      '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Map of ' + esc(a.address) + '" src="https://www.google.com/maps?q=' + encodeURIComponent(q) + '&z=14&output=embed"></iframe>' +
+      '<div class="acts"><a class="btn sm" target="_blank" rel="noopener" href="' + esc(mapsDir(a.address)) + '">Directions</a>' +
+      (etaMsg && a.contact_phone && a.sms_opt_in !== 0 && !a.eta_sent_at ? '<button class="btn solid sm" data-etatext="' + a.contact_id + '" data-msg="' + esc(etaMsg) + '">Text them the ETA</button>' : '') +
+      (a.job_id ? '<a class="btn sm" href="#/job/' + a.job_id + '">Open the job</a>' : '<button class="btn sm" data-mkjob="' + a.id + '">Make a job here</button>') + '</div></div>';
+  }
+  function hookAddr(root) {
+    [].forEach.call(root.querySelectorAll('[data-etatext]'), function (b) { b.addEventListener('click', function () { try { sessionStorage.setItem('jjcrm_draft_' + b.getAttribute('data-etatext'), b.getAttribute('data-msg')); } catch (e) {} if ((location.hash || '') === '#/texts/' + b.getAttribute('data-etatext')) { var ta = document.querySelector('#tform [name=body]'); if (ta) { ta.value = b.getAttribute('data-msg'); ta.focus(); } } else location.hash = '#/texts/' + b.getAttribute('data-etatext'); }); });
+    [].forEach.call(root.querySelectorAll('[data-mkjob]'), function (b) { b.addEventListener('click', function () { b.disabled = true; api('textaddr/' + b.getAttribute('data-mkjob') + '/job', { method: 'POST' }).then(function (r) { toast('Job made for today'); location.hash = '#/job/' + r.id; }).catch(fail); }); });
+  }
   var trackTimer = null;
   function tracker() {
     setTab('tracker');
     if (trackTimer) { clearInterval(trackTimer); trackTimer = null; }
-    return api('tracker').then(function (d) {
+    return Promise.all([api('tracker'), api('textaddr').catch(function () { return { addresses: [], auto: false }; })]).then(function (rr) {
+      var d = rr[0], ta = rr[1];
       var byId = {}; d.people.forEach(function (p) { byId[p.id] = p; });
       var going = d.jobs.filter(function (j) { return j.enroute_at && !j.arrived_at; });
       var row = function (j) {
@@ -1340,10 +1358,14 @@
           '<div class="row-side">' + tag + (etaText && j.contact_phone ? '<button class="btn sm" data-eta="' + j.contact_id + '" data-msg="' + esc(etaText) + '">Text client the ETA</button>' : '') + '</div></div>';
       };
       view.innerHTML = '<div class="bar"><h1>Job tracker</h1><button class="btn sm" id="trref">Refresh</button></div>' +
+        '<section class="card"><h2>Addresses texted in</h2>' + (ta.addresses.map(addrCard).join('') || '<p class="muted">When a customer texts an address to your business number, it shows up here on the map with directions and how far your closest tech is.</p>') +
+        (ME.role === 'owner' ? '<label class="check"><input type="checkbox" id="etaauto"' + (ta.auto ? ' checked' : '') + '> <span>Text the customer the ETA automatically when they text an address</span></label><p class="muted small">Off means you tap Text them the ETA and send it yourself.</p>' : '') + '</section>' +
         '<section class="card list"><h2>On the way now</h2>' + (going.map(row).join('') || '<p class="muted">Nobody is on the way right now. Techs tap On my way on the job.</p>') + '</section>' +
         '<section class="card list"><h2>Today</h2>' + (d.jobs.filter(function (j) { return !(j.enroute_at && !j.arrived_at); }).map(row).join('') || '<p class="muted">No jobs on today\'s schedule.</p>') + '</section>' +
         '<p class="muted pad small">Arrival times use the tech\'s phone location, shared only while their job timer runs and only if they agreed. ' + (d.routes ? 'Drive times come from Google when available, otherwise an estimate.' : 'Times are an estimate from distance. Add your Google key in Settings for real drive times.') + ' Refreshes every minute.</p>';
       document.getElementById('trref').addEventListener('click', function () { tracker().catch(fail); });
+      hookAddr(view);
+      var ea = document.getElementById('etaauto'); if (ea) ea.addEventListener('change', function () { api('textaddr/auto', { method: 'PUT', body: { on: ea.checked } }).then(function () { toast(ea.checked ? 'ETA texts now go out on their own' : 'ETA texts wait for you'); }).catch(fail); });
       [].forEach.call(view.querySelectorAll('[data-eta]'), function (b) { b.addEventListener('click', function () { try { sessionStorage.setItem('jjcrm_draft_' + b.getAttribute('data-eta'), b.getAttribute('data-msg')); } catch (e) {} location.hash = '#/texts/' + b.getAttribute('data-eta'); }); });
       trackTimer = setInterval(function () { if ((location.hash || '').indexOf('#/tracker') !== 0) { clearInterval(trackTimer); trackTimer = null; return; } tracker().catch(function () {}); }, 60000);
     });

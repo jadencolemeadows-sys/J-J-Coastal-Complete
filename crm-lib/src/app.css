@@ -214,3 +214,4 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 @media(min-width:900px){.subtabs{margin-left:240px;margin-right:auto;max-width:980px;padding:1.25rem 2rem 0}.subtabs+#view{padding-top:.75rem}}
 
 .trk .row-main .sub+.sub{color:var(--text)}
+.addrc{border-top:1px solid var(--line);padding-top:.6rem;margin-top:.6rem}.addrc:first-of-type{border-top:0;margin-top:0}.addrc .map{margin:.5rem 0}

@@ -124,3 +124,5 @@ CREATE INDEX IF NOT EXISTS expenses_month ON expenses(spent_on);
 CREATE TABLE IF NOT EXISTS meta_links (ext_id TEXT PRIMARY KEY, contact_id INTEGER, last TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 
 -- Job tracker (Dec 19): ALTER TABLE jobs ADD COLUMN enroute_at TEXT; ALTER TABLE jobs ADD COLUMN enroute_by INTEGER; ALTER TABLE jobs ADD COLUMN arrived_at TEXT; ALTER TABLE jobs ADD COLUMN eta_min INTEGER; ALTER TABLE jobs ADD COLUMN eta_mi REAL; ALTER TABLE jobs ADD COLUMN eta_src TEXT; ALTER TABLE jobs ADD COLUMN eta_calc_at TEXT; ALTER TABLE jobs ADD COLUMN geo_lat REAL; ALTER TABLE jobs ADD COLUMN geo_lng REAL; ALTER TABLE jobs ADD COLUMN geo_for TEXT;
+CREATE TABLE IF NOT EXISTS text_addresses (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, message_id INTEGER, address TEXT NOT NULL, text TEXT, lat REAL, lng REAL, job_id INTEGER, eta_min INTEGER, eta_sent_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS textaddr_contact ON text_addresses(contact_id);

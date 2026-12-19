@@ -119,7 +119,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Team</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Job tracker</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -629,6 +629,33 @@ async function api(req, db, user, parts, url, env, context) {
         .bind(user.id, Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5, acc, open.job_id).run();
       try { await updateEta(db, env, open.job_id, user.id, lat, lng); } catch {}
       return json({ ok: true, tracking: true });
+    }
+  }
+  if (res === 'textaddr') {
+    if (isTech) return deny();
+    if (!idStr && m === 'GET') {
+      const cid = Number(url.searchParams.get('contact_id')) || null;
+      const rows = await db.prepare(`SELECT a.*, c.name AS contact_name, c.phone AS contact_phone, c.sms_opt_in FROM text_addresses a JOIN contacts c ON c.id = a.contact_id WHERE ${cid ? 'a.contact_id = ?1' : "a.created_at >= datetime('now','-2 days')"} ORDER BY a.id DESC LIMIT 20`).bind(...(cid ? [cid] : [])).all();
+      const out = [];
+      for (const r of rows.results) out.push({ ...r, eta: r.lat != null ? await etaOptions(db, env, { lat: r.lat, lng: r.lng }) : [] });
+      const auto = await db.prepare("SELECT value FROM settings WHERE key = 'eta_auto'").first();
+      return json({ ok: true, addresses: out, auto: !!(auto && auto.value === '1') });
+    }
+    if (idStr === 'auto' && m === 'PUT') {
+      if (!isOwner) return deny();
+      await setKV(db, 'eta_auto', body.on ? '1' : '0').run();
+      return json({ ok: true });
+    }
+    if (id && sub === 'job' && m === 'POST') {
+      const a = await db.prepare('SELECT a.*, c.business, c.name AS contact_name FROM text_addresses a JOIN contacts c ON c.id = a.contact_id WHERE a.id = ?').bind(id).first();
+      if (!a) return json({ ok: false, error: 'Not found' }, 404);
+      if (a.job_id) return json({ ok: true, id: a.job_id });
+      const jid = await insert(db, 'jobs', { contact_id: a.contact_id, title: 'Service call: ' + (a.contact_name || 'text request'), status: 'scheduled', scheduled_for: todayET(), location: a.address, business: a.business || 'J&J Coastal', details: 'From their text: ' + clip(a.text || '', 500) });
+      await db.batch([
+        db.prepare('UPDATE text_addresses SET job_id = ? WHERE id = ?').bind(jid, id),
+        db.prepare('UPDATE jobs SET geo_lat = ?, geo_lng = ?, geo_for = ? WHERE id = ?').bind(a.lat, a.lng, a.address, jid),
+      ]);
+      return json({ ok: true, id: jid });
     }
   }
   if (res === 'tracker' && m === 'GET') {
@@ -1863,6 +1890,11 @@ async function twilioWebhook(req, db, env, path, ctx) {
       // A real text back puts a cold contact on the pipeline, and gets a follow-up today.
       await db.prepare("UPDATE contacts SET status = CASE WHEN kind = 'lead' AND status IN ('outreach','prospect') THEN 'contacted' ELSE status END, follow_up = CASE WHEN follow_up IS NULL OR follow_up > ?2 THEN ?2 ELSE follow_up END, updated_at = datetime('now') WHERE id = ?1").bind(c.id, todayET()).run();
       if (ctx && ctx.waitUntil) ctx.waitUntil(draftTextReply(env, db, c.id).catch(() => {}));
+      if (findAddress(body)) {
+        const mrow = params.MessageSid ? await db.prepare('SELECT id FROM messages WHERE sid = ?').bind(params.MessageSid).first() : null;
+        const job = addressFromText(db, env, c, mrow ? mrow.id : null, body, url.origin).catch(() => {});
+        if (ctx && ctx.waitUntil) ctx.waitUntil(job); else await job;
+      }
     }
     return twiml('');
   }
@@ -2586,4 +2618,100 @@ async function updateEta(db, env, jobId, userId, lat, lng) {
   if (!eta && fresh) return; // keep the recent Google drive time
   if (!eta) eta = roughEta(km);
   await db.prepare("UPDATE jobs SET eta_min = ?, eta_mi = ?, eta_src = ?, eta_calc_at = datetime('now') WHERE id = ?").bind(eta.min, eta.mi, src, jobId).run();
+}
+
+// ---- Addresses that customers text in: pin them, work out who is closest, and the ETA ----
+const ST_SUFFIX = '(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Ct|Court|Way|Pl|Place|Ter|Terrace|Cir|Circle|Hwy|Highway|Pkwy|Parkway|Trl|Trail|Pt|Point|Loop|Run|Cv|Cove|Bay|Sq|Square|Path|Pass|Isle|Key)';
+const STREET_RE = new RegExp('\\b(\\d{1,6}[A-Za-z]?)\\s+((?:[NSEW]\\.?\\s+)?(?:[A-Za-z0-9\'.-]+\\s+){0,4}?)' + ST_SUFFIX + '\\b\\.?(?:\\s+(?:N|S|E|W|NE|NW|SE|SW|North|South|East|West)\\b\\.?)?', 'i');
+const TOWNS = ['north redington beach', 'redington shores', 'redington beach', 'indian rocks beach', 'indian shores', 'belleair beach', 'belleair bluffs', 'belleair', 'madeira beach', 'treasure island', 'st pete beach', 'st. pete beach', 'saint pete beach', 'st petersburg', 'st. petersburg', 'saint petersburg', 'st pete', 'st. pete', 'pinellas park', 'clearwater beach', 'clearwater', 'seminole', 'largo', 'dunedin', 'gulfport', 'kenneth city', 'palm harbor', 'tarpon springs', 'oldsmar', 'safety harbor', 'tampa', 'bradenton', 'sarasota', 'lakeland', 'brandon', 'riverview', 'new port richey', 'holiday', 'wesley chapel'];
+function findAddress(text) {
+  const t = String(text || '').replace(/\s+/g, ' ');
+  const mt = STREET_RE.exec(t);
+  if (!mt) return null;
+  let a = mt[0].replace(/\.$/, '').trim();
+  let rest = t.slice(mt.index + mt[0].length);
+  const unit = rest.match(/^[ ,]*((?:Apt|Unit|Suite|Ste|Lot|#)\.?\s*[\w-]+)/i);
+  if (unit) { a += ' ' + unit[1]; rest = rest.slice(unit[0].length); }
+  const low = rest.replace(/^[ ,]+/, '').toLowerCase();
+  const town = TOWNS.find((x) => low.startsWith(x) && !/[a-z]/.test(low.charAt(x.length) || ''));
+  if (town) { const raw = rest.replace(/^[ ,]+/, '').slice(0, town.length); a += ', ' + raw; rest = rest.replace(/^[ ,]+/, '').slice(town.length); }
+  const st = rest.match(/^[ ,]*(FL|Florida)\b\.?/i);
+  if (st) { a += ', FL'; rest = rest.slice(st[0].length); }
+  const zip = rest.match(/^[ ,]*(\d{5})(?:-\d{4})?\b/);
+  if (zip) a += ' ' + zip[1];
+  return a.length >= 6 ? a.slice(0, 120) : null;
+}
+function niceAddr(a) {
+  // Census answers in capitals: "516 129TH AVE E, MADEIRA BEACH, FL, 33708" -> "516 129th Ave E, Madeira Beach, FL 33708"
+  return String(a).toLowerCase().replace(/\b([a-z])/g, (x) => x.toUpperCase()).replace(/(\d)(St|Nd|Rd|Th)\b/g, (x, d, t) => d + t.toLowerCase())
+    .replace(/\b(Fl|Ne|Nw|Se|Sw)\b/g, (x) => x.toUpperCase()).replace(/, (\d{5})$/, ' $1');
+}
+async function geocodeText(db, env, addr) {
+  const tries = [addr];
+  if (!/\b(FL|Florida)\b/i.test(addr)) tries.push(addr + ', FL');
+  for (const q of tries) {
+    try {
+      const r = await fetch('https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' + encodeURIComponent(q), { signal: AbortSignal.timeout(7000) });
+      const d = await r.json();
+      const mt = d && d.result && d.result.addressMatches && d.result.addressMatches[0];
+      if (mt && mt.coordinates) return { lat: Number(mt.coordinates.y), lng: Number(mt.coordinates.x), full: mt.matchedAddress ? niceAddr(mt.matchedAddress) : q };
+    } catch {}
+  }
+  // A street with no town: let Google find it near Pinellas County, if a Google key is set up (counts as a Scout search).
+  const key = await googleKey(db, env);
+  if (key) {
+    const month = todayET().slice(0, 7), ck = 'scout_count_' + month;
+    const used = Number(((await db.prepare('SELECT value FROM settings WHERE key = ?').bind(ck).first()) || {}).value || 0);
+    if (used < SCOUT_FREE) {
+      await setKV(db, ck, String(used + 1)).run();
+      try {
+        const r = await fetch('https://places.googleapis.com/v1/places:searchText', { method: 'POST', signal: AbortSignal.timeout(7000), headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'places.location,places.formattedAddress' }, body: JSON.stringify({ textQuery: addr, pageSize: 1, locationBias: { circle: { center: { latitude: 27.85, longitude: -82.75 }, radius: 50000 } } }) });
+        const d = await r.json();
+        const p = d.places && d.places[0];
+        if (p && p.location) return { lat: p.location.latitude, lng: p.location.longitude, full: p.formattedAddress || addr };
+      } catch {}
+    }
+  }
+  return null;
+}
+const BASE_ADDR = '516 129th Ave E, Madeira Beach, FL 33708';
+async function baseSpot(db, env) {
+  const rows = await db.prepare("SELECT key, value FROM settings WHERE key IN ('base_lat','base_lng')").all();
+  const o = {}; rows.results.forEach((r) => { o[r.key] = Number(r.value); });
+  if (Number.isFinite(o.base_lat) && Number.isFinite(o.base_lng)) return { lat: o.base_lat, lng: o.base_lng };
+  const g = await geocodeText(db, env, BASE_ADDR);
+  const spot = g || { lat: 27.7985, lng: -82.7955 }; // Madeira Beach, if the lookup fails
+  await db.batch([setKV(db, 'base_lat', String(spot.lat)), setKV(db, 'base_lng', String(spot.lng))]);
+  return spot;
+}
+// Arrival times from each tech who is clocked in and sharing location, nearest first, then from the shop.
+async function etaOptions(db, env, to) {
+  const ppl = await db.prepare(`SELECT u.id, COALESCE(u.name, u.username) AS name, l.lat, l.lng, l.at FROM users u JOIN time_entries t ON t.user_id = u.id AND t.ended_at IS NULL JOIN user_locations l ON l.user_id = u.id WHERE u.loc_consent_at IS NOT NULL AND l.at >= datetime('now','-30 minutes')`).all();
+  const out = ppl.results.map((p) => ({ who: p.name, from: 'tech', km: kmBetween(p.lat, p.lng, to.lat, to.lng), lat: p.lat, lng: p.lng }));
+  const base = await baseSpot(db, env);
+  out.push({ who: 'the shop', from: 'shop', km: kmBetween(base.lat, base.lng, to.lat, to.lng), lat: base.lat, lng: base.lng });
+  out.sort((a, b) => a.km - b.km);
+  const best = out[0];
+  const g = await googleDrive(db, env, { lat: best.lat, lng: best.lng }, to);
+  return out.slice(0, 4).map((o, i) => { const e = i === 0 && g ? g : roughEta(o.km); return { who: o.who, from: o.from, min: e.min, mi: e.mi, src: i === 0 && g ? 'google' : 'estimate' }; });
+}
+async function addressFromText(db, env, c, messageId, text, origin) {
+  const addr = findAddress(text);
+  if (!addr) return;
+  const dup = await db.prepare("SELECT id FROM text_addresses WHERE contact_id = ? AND address = ? AND created_at >= datetime('now','-1 day')").bind(c.id, addr).first();
+  if (dup) return;
+  const g = await geocodeText(db, env, addr);
+  const full = g ? g.full : addr;
+  const aid = await insert(db, 'text_addresses', { contact_id: c.id, message_id: messageId, address: full, text: clip(text, 1000), lat: g ? g.lat : null, lng: g ? g.lng : null });
+  await db.prepare("UPDATE contacts SET address = COALESCE(NULLIF(address, ''), ?), updated_at = datetime('now') WHERE id = ?").bind(full, c.id).run();
+  await db.prepare("INSERT INTO tasks (title, contact_id, due_date) VALUES (?, ?, ?)").bind(clip('Address from ' + (c.name || 'a text') + ': ' + full + '. Check the job tracker', 200), c.id, todayET()).run().catch(() => {});
+  // Auto ETA text: only when Jaden turned it on in Settings, only to people who can get texts.
+  const auto = await db.prepare("SELECT value FROM settings WHERE key = 'eta_auto'").first();
+  if (!(auto && auto.value === '1') || !g || canText(c)) return;
+  const eta = (await etaOptions(db, env, g))[0];
+  if (!eta) return;
+  const first = String(c.name || '').startsWith('Text from') ? '' : ' ' + String(c.name || '').split(' ')[0];
+  const msg = `Hi${first}, thanks, we got your address (${full}). Our closest tech is about ${eta.min} minutes away. Jaden will confirm your time shortly. - J&J Coastal`;
+  await sendSms(db, env, origin, { id: null, name: 'Auto ETA' }, c, msg);
+  await db.prepare("UPDATE text_addresses SET eta_sent_at = datetime('now'), eta_min = ? WHERE id = ?").bind(eta.min, aid).run();
 }
