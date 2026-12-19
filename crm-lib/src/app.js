@@ -82,7 +82,7 @@
   }
   function api(path, opts) {
     opts = opts || {};
-    if ((!opts.method || opts.method === 'GET') && curBiz() && /^(contacts\?|jobs\?|dashboard|emails)/.test(path)) path += (path.indexOf('?') >= 0 ? '&' : '?') + 'business=' + encodeURIComponent(curBiz());
+    if ((!opts.method || opts.method === 'GET') && curBiz() && /^(contacts\?|jobs\?|dashboard|emails|pipeline|calls|calendar)/.test(path)) path += (path.indexOf('?') >= 0 ? '&' : '?') + 'business=' + encodeURIComponent(curBiz());
     var init = { method: opts.method || 'GET', credentials: 'same-origin', headers: { 'X-CRM': '1' } };
     if (opts.body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
     return fetch('/crm/api/' + path, init).then(function (r) {
@@ -202,7 +202,7 @@
   function newMenu() {
     setTab('');
     view.innerHTML = '<div class="bar"><h1>Add</h1></div><section class="card menu">' +
-      '<a class="btn solid wide" href="#/new/lead">New lead</a><a class="btn wide" href="#/new/customer">New customer</a><a class="btn wide" href="#/newjob">New job or quote</a></section>';
+      '<a class="btn solid wide" href="#/new/lead">New lead</a><a class="btn wide" href="#/new/customer">New customer</a><a class="btn wide" href="#/newjob">New job or quote</a><a class="btn wide" href="#/import">Upload a list of leads</a></section>';
     return Promise.resolve();
   }
 
@@ -425,6 +425,206 @@
     });
   }
 
+  // ---------- pipeline board ----------
+  var BOARD = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
+  function pipeCard(c) {
+    return '<div class="pcard" draggable="true" data-id="' + c.id + '"><a href="#/contact/' + c.id + '"><b>' + (c.urgent ? '<span class="urgent">URGENT</span> ' : '') + esc(c.name) + '</b>' +
+      '<span class="sub">' + esc([c.company && c.company !== c.name ? c.company : '', c.service].filter(Boolean).join(' · ')) + '</span></a>' +
+      '<div class="pmeta">' + bizTag(c.business) + (c.quoted_amount ? '<span class="amt">' + money(c.quoted_amount) + '</span>' : '') + followTag(c.follow_up) + '</div>' +
+      (c.last_touch ? '<span class="sub small">Last touch ' + esc(when(c.last_touch)) + '</span>' : '') +
+      '<label class="pmove-l">Move to <select class="pmove" data-id="' + c.id + '">' + opts(BOARD, c.status) + '</select></label></div>';
+  }
+  function pipeline() {
+    setTab('pipeline');
+    return api('pipeline').then(function (d) {
+      var cols = {}; BOARD.forEach(function (s) { cols[s[0]] = []; });
+      d.contacts.forEach(function (c) { if (cols[c.status]) cols[c.status].push(c); });
+      view.innerHTML = '<div class="bar"><h1>Pipeline</h1><a class="btn sm" href="#/new/lead">+ Lead</a></div>' +
+        '<div class="board">' + BOARD.map(function (s) {
+          var list = cols[s[0]], tot = list.reduce(function (a, c) { return a + (Number(c.quoted_amount) || 0); }, 0);
+          return '<section class="col" data-col="' + s[0] + '"><h2>' + s[1] + ' <span class="muted">' + list.length + (tot ? ' · ' + money(tot) : '') + '</span></h2>' +
+            (list.map(pipeCard).join('') || '<p class="muted small">Nothing here</p>') + '</section>';
+        }).join('') + '</div>' +
+        '<p class="muted small pad">Drag a card to another column, or change Move to on the card. Won and lost show the last 30 days. Cold emails and prospects stay off until they reply.</p>';
+      function move(id, st) {
+        api('contacts/' + id, { method: 'PUT', body: { status: st } }).then(function () { toast(st === 'won' ? 'Won, now a customer' : 'Moved'); return pipeline(); }).catch(fail);
+      }
+      [].forEach.call(view.querySelectorAll('.pmove'), function (s) { s.addEventListener('change', function () { move(s.getAttribute('data-id'), s.value); }); });
+      [].forEach.call(view.querySelectorAll('.pcard'), function (cd) {
+        cd.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', cd.getAttribute('data-id')); cd.classList.add('drag'); });
+        cd.addEventListener('dragend', function () { cd.classList.remove('drag'); });
+      });
+      [].forEach.call(view.querySelectorAll('.col'), function (col) {
+        col.addEventListener('dragover', function (e) { e.preventDefault(); col.classList.add('over'); });
+        col.addEventListener('dragleave', function () { col.classList.remove('over'); });
+        col.addEventListener('drop', function (e) {
+          e.preventDefault(); col.classList.remove('over');
+          var id = e.dataTransfer.getData('text/plain'), card = view.querySelector('.pcard[data-id="' + id + '"]');
+          if (id && card && card.closest('.col') !== col) move(id, col.getAttribute('data-col'));
+        });
+      });
+    });
+  }
+
+  // ---------- call list / dialer ----------
+  var CALL_LISTS = [['today', 'Today'], ['pipeline', 'Pipeline'], ['prospects', 'Prospects'], ['customers', 'Customers']];
+  var OUTCOMES = [['noans', 'No answer'], ['vm', 'Left voicemail'], ['talked', 'Talked'], ['booked', 'Booked a job'], ['no', 'Not interested']];
+  function calls(list, idx) {
+    setTab('calls'); list = list || 'today';
+    return api('calls?list=' + list + '&today=' + today()).then(function (d) {
+      var cs = d.contacts; idx = Math.max(0, Math.min(+idx || 0, cs.length - 1)); var c = cs[idx];
+      var head = '<div class="bar"><h1>Call list</h1></div><div class="chips">' + CALL_LISTS.map(function (s) {
+        return '<a class="chip' + (list === s[0] ? ' on' : '') + '" href="#/calls/' + s[0] + '">' + s[1] + '</a>'; }).join('') + '</div>';
+      if (!c) { view.innerHTML = head + section('Nobody to call', '', list === 'today' ? 'No follow-ups due and no new leads with a phone number.' : 'Nobody with a phone number in this list.'); return; }
+      var ph = tel(c.phone);
+      view.innerHTML = head +
+        '<section class="card dialer"><p class="muted small">' + (idx + 1) + ' of ' + cs.length + '</p>' +
+        '<h2 class="dname"><a href="#/contact/' + c.id + '">' + esc(c.name) + '</a></h2>' +
+        '<p class="sub">' + esc([c.company && c.company !== c.name ? c.company : '', c.service].filter(Boolean).join(' · ')) + ' ' + bizTag(c.business) + '</p>' +
+        '<a class="dnum" href="tel:' + esc(ph) + '" data-log="Called">' + esc(c.phone) + '</a>' +
+        '<p class="small">' + (c.last_call ? 'Last call ' + esc(when(c.last_call)) : 'Not called yet') + ' ' + followTag(c.follow_up) + '</p>' +
+        (c.details ? '<p class="sub clip3">' + esc(c.details) + '</p>' : '') +
+        '<div class="dbtns"><a class="btn solid" href="tel:' + esc(ph) + '" data-log="Called">Call</a><a class="btn" href="sms:' + esc(ph) + '">Text</a>' +
+        '<a class="btn" href="facetime-audio:' + esc(ph) + '" data-log="FaceTime audio">FaceTime audio</a><a class="btn" href="facetime:' + esc(ph) + '" data-log="FaceTime">FaceTime</a></div>' +
+        '<h3>How did it go?</h3><div class="chips">' + OUTCOMES.map(function (o) { return '<button class="chip" data-out="' + o[0] + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+        '<form id="cnote" class="form"><input name="body" maxlength="1000" placeholder="Quick note from the call (optional)"></form>' +
+        '<div class="dnav"><button class="btn" id="prev"' + (idx ? '' : ' disabled') + '>Back</button><button class="btn" id="skip">Skip</button></div></section>' +
+        '<section class="card list"><h2>Up next</h2>' + cs.map(function (x, i) {
+          return i === idx ? '' : '<a class="row" href="#/calls/' + list + '/' + i + '"><div class="row-main"><b>' + esc(x.name) + '</b><span class="sub">' + esc([x.company && x.company !== x.name ? x.company : '', x.phone].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(x.business) + (x.last_call ? '<span class="sub">Called ' + esc(when(x.last_call)) + '</span>' : '') + followTag(x.follow_up) + '</div></a>';
+        }).join('') + '</section>';
+      function note(body) { return api('contacts/' + c.id + '/notes', { method: 'POST', body: { body: body, kind: 'call_out' } }); }
+      [].forEach.call(view.querySelectorAll('[data-log]'), function (a) { a.addEventListener('click', function () { note(a.getAttribute('data-log') + ' ' + c.phone).catch(function () {}); }); });
+      var cold = c.status === 'outreach' || c.status === 'prospect';
+      [].forEach.call(view.querySelectorAll('[data-out]'), function (b) {
+        b.addEventListener('click', function () {
+          var k = b.getAttribute('data-out'), extra = view.querySelector('#cnote input').value.trim();
+          var lbl = label(OUTCOMES, k), upd = null;
+          if (k === 'noans') upd = { follow_up: today(1) };
+          else if (k === 'vm') upd = { follow_up: today(2) };
+          else if (k === 'talked' && cold) upd = { status: 'contacted' };
+          else if (k === 'booked' && c.kind === 'lead') upd = { status: 'won' };
+          else if (k === 'no') upd = c.kind === 'lead' ? { status: 'lost', follow_up: '' } : { follow_up: '' };
+          b.disabled = true;
+          note('Call: ' + lbl + (extra ? '. ' + extra : '')).then(function () { return upd ? api('contacts/' + c.id, { method: 'PUT', body: upd }) : null; }).then(function () {
+            toast(lbl + (upd && upd.follow_up ? ', follow-up ' + nice(upd.follow_up) : upd && upd.status === 'contacted' ? ', on the pipeline' : ''));
+            if (k === 'booked') location.hash = '#/newjob/' + c.id; else calls(list, idx).catch(fail);
+          }).catch(function (e) { b.disabled = false; fail(e); });
+        });
+      });
+      document.getElementById('skip').addEventListener('click', function () { location.hash = '#/calls/' + list + '/' + (idx + 1 < cs.length ? idx + 1 : 0); });
+      document.getElementById('prev').addEventListener('click', function () { location.hash = '#/calls/' + list + '/' + (idx - 1); });
+      view.querySelector('#cnote').addEventListener('submit', function (e) { e.preventDefault(); });
+    });
+  }
+
+  // ---------- calendar ----------
+  function ymd(dt) { return dt.getFullYear() + '-' + ('0' + (dt.getMonth() + 1)).slice(-2) + '-' + ('0' + dt.getDate()).slice(-2); }
+  function calendar(ym) {
+    setTab('calendar');
+    if (!/^\d{4}-\d{2}$/.test(ym || '')) ym = today().slice(0, 7);
+    var y = +ym.slice(0, 4), mo = +ym.slice(5, 7) - 1;
+    var first = new Date(y, mo, 1), start = new Date(y, mo, 1 - first.getDay()), last = new Date(y, mo + 1, 0);
+    var end = new Date(y, mo, last.getDate() + (6 - last.getDay()));
+    var prev = ymd(new Date(y, mo - 1, 1)).slice(0, 7), next = ymd(new Date(y, mo + 1, 1)).slice(0, 7);
+    return api('calendar?from=' + ymd(start) + '&to=' + ymd(end)).then(function (d) {
+      var byDay = {};
+      function add(day, item) { (byDay[day] = byDay[day] || []).push(item); }
+      d.jobs.forEach(function (j) { add(j.scheduled_for, { t: j.start_time || '99', html: '<a class="ev js-' + esc(j.status) + '" href="#/job/' + j.id + '">' + (j.start_time ? esc(time12(j.start_time)) + ' ' : '') + esc(j.title) + '</a>',
+        line: '<a class="row" href="#/job/' + j.id + '"><div class="row-main"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b><span class="sub">' + esc([j.contact_name, jobLoc(j)].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(j.business) + '<span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span>' + (j.amount != null ? '<span class="amt">' + money(j.amount) + '</span>' : '') + '</div></a>' }); });
+      d.follow_ups.forEach(function (c) { add(c.follow_up, { t: '98', html: '<a class="ev fu" href="#/contact/' + c.id + '">Follow up: ' + esc(c.name) + '</a>',
+        line: '<a class="row" href="#/contact/' + c.id + '"><div class="row-main"><b>Follow up: ' + esc(c.name) + '</b><span class="sub">' + esc([c.company && c.company !== c.name ? c.company : '', c.phone].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(c.business) + '</div></a>' }); });
+      Object.keys(byDay).forEach(function (k) { byDay[k].sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : 0; }); });
+      var cells = '', t = today();
+      for (var dt = new Date(start); dt <= end; dt.setDate(dt.getDate() + 1)) {
+        var k = ymd(dt), items = byDay[k] || [];
+        cells += '<div class="cell' + (dt.getMonth() !== mo ? ' out' : '') + (k === t ? ' now' : '') + '"><a class="dnum-s" href="#/calendar/' + ym + '/' + k + '">' + dt.getDate() + '</a>' +
+          items.slice(0, 3).map(function (i) { return i.html; }).join('') + (items.length > 3 ? '<span class="more">+' + (items.length - 3) + ' more</span>' : '') +
+          (items.length ? '<span class="dots">' + items.slice(0, 4).map(function () { return '<i></i>'; }).join('') + '</span>' : '') + '</div>';
+      }
+      var days = Object.keys(byDay).filter(function (k) { return k.slice(0, 7) === ym; }).sort();
+      view.innerHTML = '<div class="bar"><h1>' + esc(first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) + '</h1><div class="calnav"><a class="btn sm" href="#/calendar/' + prev + '">Prev</a><a class="btn sm" href="#/calendar/' + today().slice(0, 7) + '">Today</a><a class="btn sm" href="#/calendar/' + next + '">Next</a></div></div>' +
+        '<section class="card cal"><div class="wk">' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="grid">' + cells + '</div></section>' +
+        '<section class="card list"><h2>This month</h2>' + (days.map(function (k) {
+          return '<h3 class="day" id="d' + k + '">' + esc(nice(k)) + '</h3>' + byDay[k].map(function (i) { return i.line; }).join('');
+        }).join('') || '<p class="muted">No jobs or follow-ups this month.</p>') + '</section>' +
+        '<div class="pad"><a class="btn" href="#/newjob">+ New job</a></div>';
+      [].forEach.call(view.querySelectorAll('.dnum-s'), function (a) {
+        a.addEventListener('click', function (e) { e.preventDefault(); var k = a.getAttribute('href').split('/').pop(), el = document.getElementById('d' + k); if (el) el.scrollIntoView({ behavior: 'smooth' }); else toast('Nothing on ' + nice(k)); });
+      });
+    });
+  }
+
+  // ---------- lead upload ----------
+  var MAP_FIELDS = [['', 'Skip'], ['name', 'Name'], ['company', 'Company'], ['phone', 'Phone'], ['email', 'Email'], ['address', 'Address'], ['service', 'Trade'], ['details', 'Notes']];
+  function guessField(h) {
+    h = String(h || '').toLowerCase();
+    if (/e-?mail/.test(h)) return 'email';
+    if (/phone|mobile|cell|tel/.test(h)) return 'phone';
+    if (/company|business|organi[sz]ation|plant|facility|employer/.test(h)) return 'company';
+    if (/address|street|city|location|zip/.test(h)) return 'address';
+    if (/trade|service|division|industry|category|type/.test(h)) return 'service';
+    if (/name|contact|owner/.test(h)) return 'name';
+    if (/note|detail|comment|description|title|role/.test(h)) return 'details';
+    return '';
+  }
+  function parseCSV(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    var firstLine = text.split(/\r?\n/)[0] || '', delim = (firstLine.split('\t').length > firstLine.split(',').length) ? '\t' : ',';
+    var rows = [], row = [], cell = '', q = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === delim) { row.push(cell); cell = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(cell); cell = ''; if (row.some(function (c) { return c.trim(); })) rows.push(row); row = []; }
+      else cell += ch;
+    }
+    row.push(cell); if (row.some(function (c) { return c.trim(); })) rows.push(row);
+    return rows;
+  }
+  function importLeads() {
+    setTab('');
+    view.innerHTML = '<div class="bar"><h1>Upload leads</h1></div>' +
+      '<section class="card form"><p class="muted small">Pick a CSV file, or copy rows from Excel or Google Sheets and paste them here. The first row should be the column names. From Excel, use Save As and pick CSV.</p>' +
+      '<label>File<input type="file" id="ifile" accept=".csv,.txt,text/csv,text/plain"></label>' +
+      '<label>Or paste<textarea id="ipaste" rows="6" placeholder="Name, Company, Phone, Email..."></textarea></label>' +
+      '<button class="btn solid" id="iread">Read the list</button></section><div id="imap"></div>';
+    var data = null;
+    function show(rows) {
+      if (rows.length < 2) { toast('I need a header row and at least one lead.', true); return; }
+      var head = rows[0], body = rows.slice(1, 2001); data = { head: head, body: body };
+      var m = document.getElementById('imap');
+      m.innerHTML = '<section class="card form"><h2>' + body.length + ' rows found. Match the columns</h2>' +
+        head.map(function (h, i) { return '<label>' + esc(h || 'Column ' + (i + 1)) + '<select data-col="' + i + '">' + opts(MAP_FIELDS, guessField(h)) + '</select><span class="muted small">' + esc(body.slice(0, 2).map(function (r) { return r[i] || ''; }).filter(Boolean).join(' / ')) + '</span></label>'; }).join('') +
+        '<label>Where do they go<select id="idest"><option value="prospect">Cold list (off the pipeline until they reply)</option><option value="new">Pipeline as new leads</option></select></label>' +
+        '<label>Business<select id="ibiz"><option value="">Pick from the trade</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select></label>' +
+        '<label>Label for this list<input id="isrc" maxlength="60" value="Upload ' + esc(nice(today())) + '"></label>' +
+        '<p class="muted small">Anyone already in the CRM with the same phone or email is skipped. Uploaded leads never get automatic texts.</p>' +
+        '<button class="btn solid wide" id="igo">Add ' + body.length + (body.length === 1 ? ' lead' : ' leads') + '</button></section>';
+      document.getElementById('igo').addEventListener('click', function () {
+        var map = {}; [].forEach.call(m.querySelectorAll('[data-col]'), function (s) { if (s.value) (map[s.value] = map[s.value] || []).push(+s.getAttribute('data-col')); });
+        if (!map.name && !map.company) { toast('Match at least a Name or Company column.', true); return; }
+        var out = data.body.map(function (r) {
+          var o = {}; Object.keys(map).forEach(function (f) { o[f] = map[f].map(function (i) { return (r[i] || '').trim(); }).filter(Boolean).join(f === 'details' || f === 'address' ? ', ' : ' '); });
+          return o;
+        });
+        var btn = this; btn.disabled = true; btn.textContent = 'Adding...';
+        api('contacts/import', { method: 'POST', body: { rows: out, status: document.getElementById('idest').value, business: document.getElementById('ibiz').value, source: document.getElementById('isrc').value } }).then(function (r) {
+          m.innerHTML = '<section class="card"><h2>Added ' + r.added + (r.added === 1 ? ' lead' : ' leads') + '</h2><p>' + (r.dupes ? r.dupes + (r.dupes === 1 ? ' was' : ' were') + ' already in the CRM and skipped. ' : '') + (r.blank ? r.blank + (r.blank === 1 ? ' row had no name and was skipped.' : ' rows had no name and were skipped.') : '') + '</p>' +
+            '<a class="btn solid" href="' + (document.getElementById('idest') && document.getElementById('idest').value === 'new' ? '#/pipeline' : '#/leads/prospect') + '">See them</a> <a class="btn" href="#/calls/prospects">Start calling</a></section>';
+        }).catch(function (e) { btn.disabled = false; btn.textContent = 'Add leads'; fail(e); });
+      });
+      m.scrollIntoView({ behavior: 'smooth' });
+    }
+    document.getElementById('iread').addEventListener('click', function () {
+      var f = document.getElementById('ifile').files[0], p = document.getElementById('ipaste').value;
+      if (f) { if (/\.xlsx?$/i.test(f.name)) { toast('Save it as CSV from Excel first.', true); return; } var rd = new FileReader(); rd.onload = function () { show(parseCSV(rd.result)); }; rd.readAsText(f); }
+      else if (p.trim()) show(parseCSV(p));
+      else toast('Pick a file or paste your list.', true);
+    });
+    return Promise.resolve();
+  }
+
   // ---------- emails ----------
   var EM_ST = { replied: 'Replied', bounced: 'Bounced', auto: 'Auto-reply', sent: 'Sent', not_sent: 'Not sent' };
   function emails(filter, q) {
@@ -543,6 +743,10 @@
       case 'jobs': p = jobs(h[1], trade); break;
       case 'settings': p = settings(); break;
       case 'emails': p = emails(h[1]); break;
+      case 'pipeline': p = pipeline(); break;
+      case 'calls': p = calls(h[1], h[2]); break;
+      case 'calendar': p = calendar(h[1]); break;
+      case 'import': p = importLeads(); break;
       case 'brain': var cm = /(?:^|[?&])c=(\d+)/.exec((location.hash || '').split('?')[1] ? '?' + location.hash.split('?')[1] : ''); p = brain(cm ? +cm[1] : null); break;
       default: p = home();
     }

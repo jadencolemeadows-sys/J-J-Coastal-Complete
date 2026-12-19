@@ -104,7 +104,7 @@ ${mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the set
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Brain</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Brain</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -246,6 +246,72 @@ async function api(req, db, user, parts, url, env) {
     ]);
     const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
     return json({ ok: true, today, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+  }
+
+  if (res === 'pipeline' && m === 'GET') {
+    const biz = bizParam(url);
+    const rows = await db.prepare(`SELECT ${CONTACT_COLS},
+        (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = contacts.id) AS last_touch,
+        (SELECT SUM(amount) FROM jobs j WHERE j.contact_id = contacts.id AND j.status = 'quote') AS quoted_amount
+      FROM contacts WHERE (?1 IS NULL OR business = ?1) AND ((status IN ('new','contacted','quoted') AND kind = 'lead') OR (status IN ('won','lost') AND updated_at >= datetime('now','-30 days')))
+      ORDER BY urgent DESC, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, updated_at DESC LIMIT 600`).bind(biz).all();
+    return json({ ok: true, contacts: rows.results });
+  }
+
+  if (res === 'calls' && m === 'GET') {
+    const biz = bizParam(url);
+    const today = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET();
+    const list = ['today', 'pipeline', 'prospects', 'customers'].includes(url.searchParams.get('list')) ? url.searchParams.get('list') : 'today';
+    const cond = {
+      today: `((follow_up IS NOT NULL AND follow_up <= ?2 AND status NOT IN ('outreach','lost')) OR (kind = 'lead' AND status = 'new' AND follow_up IS NULL))`,
+      pipeline: `kind = 'lead' AND status IN ('new','contacted','quoted')`,
+      prospects: `status = 'prospect'`,
+      customers: `kind = 'customer'`,
+    }[list];
+    const rows = await db.prepare(`SELECT ${CONTACT_COLS},
+        (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = contacts.id AND n.kind = 'call_out') AS last_call
+      FROM contacts WHERE (?1 IS NULL OR business = ?1) AND phone IS NOT NULL AND phone <> '' AND ${cond} AND (?2 IS NOT NULL)
+      ORDER BY urgent DESC, CASE WHEN last_call IS NULL THEN 0 ELSE 1 END, last_call, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, id LIMIT 300`).bind(biz, today).all();
+    return json({ ok: true, list, contacts: rows.results });
+  }
+
+  if (res === 'calendar' && m === 'GET') {
+    const from = url.searchParams.get('from'), to = url.searchParams.get('to');
+    if (!isDate(from) || !isDate(to)) return json({ ok: false, error: 'Bad request' }, 400);
+    const biz = bizParam(url);
+    const [jobs, fus] = await db.batch([
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ?1 AND ?2 AND j.status <> 'lost' AND (?3 IS NULL OR j.business = ?3) ORDER BY j.scheduled_for, j.start_time`).bind(from, to, biz),
+      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up BETWEEN ?1 AND ?2 AND status NOT IN ('outreach','lost') AND (?3 IS NULL OR business = ?3) ORDER BY follow_up`).bind(from, to, biz),
+    ]);
+    return json({ ok: true, jobs: jobs.results, follow_ups: fus.results });
+  }
+
+  if (res === 'contacts' && idStr === 'import' && m === 'POST') {
+    const rows = Array.isArray(body.rows) ? body.rows.slice(0, 2000) : [];
+    if (!rows.length) return json({ ok: false, error: 'No rows to add.' }, 400);
+    const status = body.status === 'prospect' ? 'prospect' : 'new';
+    const source = oneLine(body.source, 60) || 'Upload';
+    const forcedBiz = BUSINESSES.includes(body.business) ? body.business : null;
+    const existing = await db.prepare('SELECT phone, email FROM contacts').all();
+    const phones = new Set(), emails = new Set();
+    const p10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+    for (const r of existing.results) { if (p10(r.phone).length === 10) phones.add(p10(r.phone)); if (r.email) emails.add(String(r.email).toLowerCase()); }
+    let added = 0, dupes = 0, blank = 0;
+    const stmts = [];
+    for (const r of rows) {
+      if (!r || typeof r !== 'object') { blank++; continue; }
+      const f = contactFields({ ...r, kind: 'lead', status, source, business: forcedBiz || r.business, follow_up: null, urgent: 0 }, false);
+      if (!f.name) f.name = f.company || f.email || f.phone || '';
+      if (!f.name) { blank++; continue; }
+      const ph = p10(f.phone), em = (f.email || '').toLowerCase();
+      if ((ph.length === 10 && phones.has(ph)) || (em && emails.has(em))) { dupes++; continue; }
+      if (ph.length === 10) phones.add(ph); if (em) emails.add(em);
+      const keys = Object.keys(f);
+      stmts.push(db.prepare(`INSERT INTO contacts (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`).bind(...keys.map((k) => f[k])));
+      added++;
+    }
+    for (let i = 0; i < stmts.length; i += 50) await db.batch(stmts.slice(i, i + 50));
+    return json({ ok: true, added, dupes, blank });
   }
 
   if (res === 'emails' && m === 'GET') {
