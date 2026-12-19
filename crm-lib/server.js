@@ -5,6 +5,7 @@
 import { APP_JS, APP_CSS, LOGIN_JS } from './ui.js';
 import { todayET } from './leads.js';
 import { ensureAutomations, queueText, queueDayBefore } from './texts.js';
+import { IMPORT_BLOB } from './import-intro.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -458,6 +459,9 @@ export async function handle(context) {
   const db = env.DB;
   if (!db) return text('The CRM database is not connected yet.', 'text/plain; charset=utf-8', 503);
 
+  // One-time data import, unlocked by a single-use token kept (hashed) in the database.
+  if (path === '/run-import' && req.method === 'GET') return runImport(db, url);
+
   // Public bits: sign-in page, setup page, and their files (no customer data in any of them).
   if (path === '/login' && req.method === 'GET') return text(LOGIN_HTML('login'), 'text/html; charset=utf-8');
   if (path === '/setup' && req.method === 'GET') return text(LOGIN_HTML('setup'), 'text/html; charset=utf-8');
@@ -481,4 +485,26 @@ export async function handle(context) {
     catch (e) { console.log('crm api error', e && e.message); return json({ ok: false, error: 'Something went wrong. Try again.' }, 500); }
   }
   return redirect('/crm/');
+}
+
+async function runImport(db, url) {
+  const t = url.searchParams.get('t') || '';
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'import_token_hash' AND (SELECT value FROM settings WHERE key = 'import_token_expires') > datetime('now')").first().catch(() => null);
+  if (!row || !/^[0-9a-f]{48}$/.test(t) || !safeEqual(await sha256(t), row.value)) return text('Not found', 'text/plain', 404);
+  await db.prepare("DELETE FROM settings WHERE key IN ('import_token_hash','import_token_expires')").run();
+  const k = await db.prepare("SELECT value FROM settings WHERE key = 'import_key'").first();
+  if (!k) return text('No import key', 'text/plain', 400);
+  const raw = unb64(IMPORT_BLOB);
+  const key = await crypto.subtle.importKey('raw', Uint8Array.from(k.value.match(/../g).map((h) => parseInt(h, 16))), 'AES-GCM', false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: raw.slice(0, 12) }, key, raw.slice(12));
+  const json = await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const stmts = JSON.parse(json);
+  let done = 0;
+  for (let i = 0; i < stmts.length; i += 40) {
+    await db.batch(stmts.slice(i, i + 40).map((q) => db.prepare(q)));
+    done += Math.min(40, stmts.length - i);
+  }
+  await db.prepare("DELETE FROM settings WHERE key = 'import_key'").run();
+  await db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('import_intro_done', datetime('now'))").run();
+  return text(`Imported ${done} statements.`, 'text/plain; charset=utf-8');
 }
