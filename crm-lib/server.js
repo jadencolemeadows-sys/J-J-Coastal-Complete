@@ -2804,7 +2804,7 @@ function notifyOffice(db, env, msg) {
   return pushTo(db, env, "SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.id = (SELECT MIN(id) FROM users) OR u.role <> 'tech'", [], msg);
 }
 const SW_JS = `// J&J CRM service worker: opens when offline, and shows phone alerts.
-const C = 'jjcrm-v1';
+const C = 'jjcrm-v2';
 const SHELL = ['/crm/app.css', '/assets/crm/icon-192.png', '/assets/crm/apple-touch-icon.png'];
 const OFFLINE = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>J&J CRM</title><body style="font:16px system-ui;padding:2rem;color:#1f2328"><h1 style="font-size:1.3rem">You are offline</h1><p>The CRM needs a signal to load your leads and jobs. It opens again as soon as you are back online.</p><button onclick="location.reload()" style="padding:.7rem 1.2rem;border-radius:8px;border:0;background:#0b5f6b;color:#fff;font-size:1rem">Try again</button></body>';
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
@@ -2812,7 +2812,8 @@ self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) =
 self.addEventListener('fetch', (e) => {
   const r = e.request, u = new URL(r.url);
   if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/crm/api/')) return;
-  if (r.mode === 'navigate') { e.respondWith(fetch(r).catch(() => new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } }))); return; }
+  // Page loads go straight to the network (sign-in redirects stay with the browser); only with no signal do we answer.
+  if (r.mode === 'navigate') { if (self.navigator && self.navigator.onLine === false) e.respondWith(new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })); return; }
   if (u.pathname === '/crm/app.js' || u.pathname === '/crm/app.css' || u.pathname.startsWith('/assets/crm/')) {
     e.respondWith(fetch(r).then((res) => { if (res.ok && !res.redirected) { const cp = res.clone(); caches.open(C).then((c) => c.put(r, cp)); } return res; }).catch(() => caches.match(r)));
   }
