@@ -306,7 +306,7 @@ async function api(req, db, user, parts, url) {
       if (!b) return json({ ok: false, error: 'Write a note first.' }, 400);
       const jobId = /^\d+$/.test(String(body.job_id || '')) ? Number(body.job_id) : null;
       await db.batch([
-        db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(id, jobId, b, user.name || user.username),
+        db.prepare('INSERT INTO notes (contact_id, job_id, body, author, kind) VALUES (?, ?, ?, ?, ?)').bind(id, jobId, b, user.name || user.username, ['call_out', 'email_draft'].includes(body.kind) ? body.kind : null),
         db.prepare("UPDATE contacts SET updated_at = datetime('now') WHERE id = ?").bind(id),
       ]);
       return json({ ok: true });

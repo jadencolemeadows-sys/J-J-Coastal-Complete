@@ -6,7 +6,7 @@
   var JOB_ST = [['quote', 'Quote'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['done', 'Done'], ['invoiced', 'Invoiced'], ['paid', 'Paid'], ['lost', 'Lost']];
   var TRADES = ['Industrial / Millwright', 'Mobile mechanic', 'Marine', 'Handyman / home', 'Welding', 'HVAC', 'Plumbing', 'Cleaning', 'Junk removal'];
   var SOURCES = ['Phone call', 'Text', 'Email', 'Intro email', 'Website form', 'Emergency form', 'Facebook', 'Google', 'Referral', 'Walk-up', 'Other'];
-  var NOTE_KIND = { email_out: 'Email sent', email_in: 'Reply', bounce: 'Bounced', auto_reply: 'Auto-reply', text_out: 'Text sent' };
+  var NOTE_KIND = { email_out: 'Email sent', email_in: 'Reply', bounce: 'Bounced', auto_reply: 'Auto-reply', text_out: 'Text sent', call_out: 'Call', email_draft: 'Email written' };
   function smsLink(phone, body) { return 'sms:' + tel(phone) + '?&body=' + encodeURIComponent(body); }
   function sendText(t, done) {
     location.href = smsLink(t.phone, t.body);
@@ -211,8 +211,8 @@
         return;
       }
       var acts = '';
-      if (c.phone) acts += '<a class="btn solid" href="tel:' + esc(tel(c.phone)) + '">Call</a><a class="btn" href="sms:' + esc(tel(c.phone)) + '">Text</a>';
-      if (c.email) acts += '<a class="btn" href="mailto:' + esc(c.email) + '">Email</a>';
+      if (c.phone) acts += '<a class="btn solid" data-log="Called" href="tel:' + esc(tel(c.phone)) + '">Call</a><a class="btn" data-log="Texted" href="sms:' + esc(tel(c.phone)) + '">Text / iMessage</a>' +
+        '<a class="btn" data-log="FaceTime call" href="facetime:' + esc(tel(c.phone)) + '">FaceTime</a><a class="btn" data-log="FaceTime audio call" href="facetime-audio:' + esc(tel(c.phone)) + '">FaceTime audio</a>';
       acts += '<a class="btn" target="_blank" rel="noopener" href="' + esc(gmailSearch(c)) + '">Past emails</a>';
       if (c.address) acts += '<a class="btn" target="_blank" rel="noopener" href="https://maps.google.com/?q=' + encodeURIComponent(c.address) + '">Map</a>';
       var statusChips = c.kind === 'lead' ? '<div class="chips st">' + LEAD_ST.map(function (s) {
@@ -231,6 +231,7 @@
         '<section class="card"><h2>Follow up</h2><div class="follow"><input type="date" id="fu" value="' + esc(c.follow_up) + '">' +
         '<button class="chip" data-fu="1">Tomorrow</button><button class="chip" data-fu="3">3 days</button><button class="chip" data-fu="7">1 week</button><button class="chip" data-fu="">Clear</button></div>' +
         (c.follow_up ? '<p>' + followTag(c.follow_up) + '</p>' : '<p class="muted small">No follow-up set.</p>') + '</section>' +
+        (c.email ? '<section class="card"><h2>Email ' + esc(c.name) + '</h2><form id="eform" class="form email-bar"><label>Subject<input name="su" maxlength="200"></label><label>Message<textarea name="body" rows="4" maxlength="8000" placeholder="Write your email..."></textarea></label><div class="acts"><button class="btn solid" type="submit" name="via" value="gmail">Open in Gmail to send</button><button class="btn" type="button" id="emailapp">Open in my mail app</button></div><p class="muted small">It opens filled in from your address. You press Send there, and a copy lands here in Notes.</p></form></section>' : '') +
         '<section class="card"><div class="bar"><h2>Jobs and quotes</h2><a class="btn solid sm" href="#/newjob/' + c.id + '">+ New job or quote</a></div>' +
         (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs yet.</p>') + '</section>' +
         '<section class="card"><h2>Notes</h2><form id="nform" class="note-form"><textarea name="body" rows="3" maxlength="4000" placeholder="Add a note: what was said, what was promised..." required></textarea><button class="btn solid" type="submit">Add note</button></form>' +
@@ -244,6 +245,21 @@
       var mk = document.getElementById('mkcust'); if (mk) mk.addEventListener('click', function () { put({ kind: 'customer', status: 'won' }, 'Now a customer'); });
       document.getElementById('fu').addEventListener('change', function (e) { put({ follow_up: e.target.value }, 'Follow-up set'); });
       [].forEach.call(view.querySelectorAll('[data-fu]'), function (b) { b.addEventListener('click', function () { var n = b.getAttribute('data-fu'); put({ follow_up: n === '' ? '' : today(+n) }, n === '' ? 'Follow-up cleared' : 'Follow-up set'); }); });
+      function logNote(body, kind) { return api('contacts/' + c.id + '/notes', { method: 'POST', body: { body: body, kind: kind } }); }
+      [].forEach.call(view.querySelectorAll('[data-log]'), function (a) { a.addEventListener('click', function () { logNote(a.getAttribute('data-log') + ' ' + (c.phone || ''), 'call_out').catch(function () {}); }); });
+      var ef = document.getElementById('eform');
+      if (ef) {
+        var sendMail = function (gmail) {
+          var su = ef.elements.namedItem('su').value, bd = ef.elements.namedItem('body').value;
+          if (!su && !bd) { toast('Write a subject or message first.', true); return; }
+          var url = gmail ? 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(c.email) + '&su=' + encodeURIComponent(su) + '&body=' + encodeURIComponent(bd)
+            : 'mailto:' + encodeURIComponent(c.email) + '?subject=' + encodeURIComponent(su) + '&body=' + encodeURIComponent(bd);
+          if (gmail) window.open(url, '_blank', 'noopener'); else location.href = url;
+          logNote('Subject: ' + su + '\n\n' + bd, 'email_draft').then(function () { ef.reset(); setTimeout(function () { contact(c.id); }, 600); }).catch(fail);
+        };
+        ef.addEventListener('submit', function (e) { e.preventDefault(); sendMail(true); });
+        document.getElementById('emailapp').addEventListener('click', function () { sendMail(false); });
+      }
       var nf = document.getElementById('nform');
       nf.addEventListener('submit', function (e) {
         e.preventDefault();
