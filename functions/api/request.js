@@ -23,7 +23,7 @@ const oneLine = (v, n) => clip(v, n).replace(/[\r\n]+/g, ' ');
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const EMAIL_RE = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[A-Za-z]{2,}$/;
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, waitUntil }) {
   const len = Number(request.headers.get('Content-Length') || 0);
   if (len > MAX_BODY) return json({ ok: false, error: 'too_large' }, 413);
   let d;
@@ -38,6 +38,7 @@ export async function onRequestPost({ request, env }) {
   f.contact_pref = ['Call', 'Text', 'Email'].includes(d.contact_pref) ? d.contact_pref : 'Call';
   for (const k of S.need) if (!f[k]) return json({ ok: false, error: 'missing_fields' }, 400);
   if (f.email && !EMAIL_RE.test(f.email)) return json({ ok: false, error: 'bad_email' }, 400);
+  toCrm({ ...f, form: 'request', service: d.service, sms_consent: f.sms_consent, contact_pref: f.contact_pref, page: oneLine(d.page, 100), photos_count: (Array.isArray(d.photos) ? d.photos : []).length }, waitUntil);
   if (!env.RESEND_API_KEY) return json({ ok: false, error: 'not_configured' }, 503);
 
   const attachments = [];
@@ -73,4 +74,14 @@ export async function onRequestPost({ request, env }) {
 
 export async function onRequestGet() {
   return json({ ok: false, error: 'method_not_allowed' }, 405);
+}
+
+// Sends a copy of each request to Jaden's private J&J CRM so it shows up there as a new lead.
+// It runs after the reply to the visitor, and the form works the same if the CRM is down.
+const CRM_INTAKE = 'https://crm.j-j-coastal-complete.pages.dev/crm/intake';
+function toCrm(body, waitUntil) {
+  const p = fetch(CRM_INTAKE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then((r) => { if (!r.ok) console.log('crm intake', r.status); })
+    .catch((e) => console.log('crm intake failed', e && e.message));
+  if (typeof waitUntil === 'function') waitUntil(p);
 }
