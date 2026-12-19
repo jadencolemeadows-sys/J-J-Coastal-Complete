@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   var view = document.getElementById('view');
+  var ME = { role: 'tech' };
   var LEAD_ST = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost'], ['outreach', 'Cold email'], ['prospect', 'Prospect']];
   var PIPE_ST = LEAD_ST.slice(0, 5);
   var JOB_ST = [['quote', 'Quote'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['done', 'Done'], ['invoiced', 'Invoiced'], ['paid', 'Paid'], ['lost', 'Lost']];
@@ -129,6 +130,7 @@
   function home() {
     setTab('home');
     return api('dashboard?today=' + today()).then(function (d) {
+      if (d.tech) { view.innerHTML = '<div class="bar"><h1>My jobs</h1></div>' + section('Assigned to you', d.jobs.map(jobRow).join(''), 'No jobs assigned to you right now.'); return; }
       var follow = d.follow_contacts.map(contactRow).join('') + d.follow_jobs.map(jobRow).join('');
       view.innerHTML =
         '<div class="stats">' +
@@ -286,13 +288,14 @@
     });
   }
 
-  function jobForm(j, clients) {
+  function jobForm(j, clients, users) {
     return '<form class="card form" id="jform">' +
       (clients ? '<label>Client<select name="contact_id" required>' + opts(clients.map(function (c) { return [String(c.id), c.name + (c.company && c.company !== c.name ? ' (' + c.company + ')' : '')]; }), String(j.contact_id || ''), 'Pick the client') + '</select></label><p class="muted small">Not in the list? <a href="#/new/customer">Add them first</a>.</p>' : '') +
       '<label>Work (short title)<input name="title" required maxlength="160" placeholder="Replace starter on F-150" value="' + esc(j.title) + '"></label>' +
       '<div class="two"><label>Price ($)<input name="amount" inputmode="decimal" maxlength="14" value="' + esc(j.amount == null ? '' : j.amount) + '"></label>' +
       '<label>Status<select name="status">' + opts(JOB_ST, j.status || 'quote') + '</select></label></div>' +
       '<div class="two">' + tradeField(j.service) + bizField(j.business, j.service) + '</div>' +
+      (users && users.length ? '<label>Assigned to<select name="assigned_to">' + opts(users.map(function (u) { return [String(u.id), u.name]; }), String(j.assigned_to || ''), 'Nobody yet') + '</select></label>' : '') +
       '<div class="two"><label>Date<input name="scheduled_for" type="date" value="' + esc(j.scheduled_for) + '"></label>' +
       '<label>Start time<input name="start_time" type="time" value="' + esc(j.start_time) + '"></label></div>' +
       '<div class="two"><label>Hours<input name="hours" inputmode="decimal" maxlength="6" placeholder="e.g. 3" value="' + esc(j.hours == null ? '' : j.hours) + '"></label>' +
@@ -306,11 +309,11 @@
   function newJob(cid) {
     setTab('jobs');
     var load = cid ? api('contacts/' + cid).then(function (d) { return { c: d.contact }; }) : api('clients').then(function (d) { return { clients: d.clients }; });
-    return Promise.all([load, trades()]).then(function (r) {
-      var x = r[0];
+    return Promise.all([load, trades(), teamList()]).then(function (r) {
+      var x = r[0], team = r[2];
       if (x.clients && !x.clients.length) { view.innerHTML = '<section class="card"><p>Add a customer or lead first, then add their job.</p><a class="btn solid" href="#/new/customer">New customer</a></section>'; return; }
       view.innerHTML = '<div class="bar"><h1>New job' + (x.c ? ' for ' + esc(x.c.name) : '') + '</h1><a class="btn sm" href="' + (x.c ? '#/contact/' + cid : '#/jobs') + '">Cancel</a></div>' +
-        jobForm(x.c ? { service: x.c.service, contact_address: x.c.address } : {}, x.clients);
+        jobForm(x.c ? { service: x.c.service, contact_address: x.c.address } : {}, x.clients, team);
       var f = document.getElementById('jform');
       if (x.c) f.querySelector('[name=business]').value = x.c.business || bizFor(x.c.service);
       hookBizAuto(f);
@@ -322,10 +325,10 @@
   }
 
   function job(id, editing) {
-    return Promise.all([api('jobs/' + id), trades()]).then(function (r) {
-      var d = r[0], j = d.job; setTab('jobs');
+    return Promise.all([api('jobs/' + id), trades(), teamList()]).then(function (r) {
+      var d = r[0], j = d.job, team = r[2], tech = ME.role === 'tech'; setTab('jobs');
       if (editing) {
-        view.innerHTML = '<div class="bar"><h1>Edit job</h1><a class="btn sm" href="#/job/' + j.id + '">Cancel</a></div>' + jobForm(j) +
+        view.innerHTML = '<div class="bar"><h1>Edit job</h1><a class="btn sm" href="#/job/' + j.id + '">Cancel</a></div>' + jobForm(j, null, team) +
           '<section class="card"><button class="btn danger wide" id="del">Delete this job</button></section>';
         var f = document.getElementById('jform');
         f.addEventListener('submit', function (e) {
@@ -340,18 +343,22 @@
       }
       var loc = jobLoc(j);
       var whenTxt = j.scheduled_for ? nice(j.scheduled_for) + (j.start_time ? ', ' + time12(j.start_time) : '') : 'Not scheduled yet';
-      view.innerHTML = '<div class="bar"><h1>' + esc(j.title) + '</h1><a class="btn sm" href="#/job/' + j.id + '/edit">Edit</a></div>' +
+      view.innerHTML = '<div class="bar"><h1>' + esc(j.title) + '</h1>' + (tech ? '' : '<a class="btn sm" href="#/job/' + j.id + '/edit">Edit</a>') + '</div>' +
         '<section class="card"><div class="facts">' +
         '<div><span>Client</span><a href="#/contact/' + j.contact_id + '"><b>' + esc(j.contact_name) + '</b></a>' + (j.contact_company && j.contact_company !== j.contact_name ? '<small>' + esc(j.contact_company) + '</small>' : '') + '</div>' +
         '<div><span>Price</span><b>' + (j.amount != null ? money(j.amount) : 'Not set') + '</b></div>' +
         '<div><span>Time</span><b>' + esc(whenTxt) + '</b>' + (j.hours ? '<small>' + esc(j.hours) + ' hours</small>' : '') + '</div>' +
-        '<div><span>Trade</span><b>' + esc(j.service || 'Not set') + '</b><small>' + esc(j.business || '') + '</small></div></div>' +
+        '<div><span>Trade</span><b>' + esc(j.service || 'Not set') + '</b><small>' + esc(j.business || '') + '</small></div>' +
+        '<div><span>Assigned to</span><b>' + esc(j.assigned_name || 'Nobody yet') + '</b></div></div>' +
         '<p class="kv"><span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span></p>' +
         (j.follow_up ? '<p>' + followTag(j.follow_up) + '</p>' : '') +
         '<h2>Work</h2>' + (j.details ? '<p class="details">' + esc(j.details) + '</p>' : '<p class="muted">No work details yet. Tap Edit to add them.</p>') +
         '<div class="acts">' + (j.contact_phone ? '<a class="btn solid" href="tel:' + esc(tel(j.contact_phone)) + '">Call</a><a class="btn" href="sms:' + esc(tel(j.contact_phone)) + '">Text</a>' : '') +
         (loc ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(mapsDir(loc)) + '">Directions</a>' : '') + (j.contact_phone ? '<button class="btn" id="omw">On my way text</button>' : '') + '</div>' +
-        '<h2>Move it along</h2><div class="chips st">' + JOB_ST.map(function (s) { return '<button class="chip' + (j.status === s[0] ? ' on' : '') + '" data-js="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div></section>' +
+        '<h2>Move it along</h2><div class="chips st">' + JOB_ST.filter(function (s) { return !tech || ['scheduled', 'in_progress', 'done'].indexOf(s[0]) >= 0; }).map(function (s) { return '<button class="chip' + (j.status === s[0] ? ' on' : '') + '" data-js="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div></section>' +
+        '<section class="card"><h2>Billing</h2>' + ((d.invoices || []).map(function (v) {
+          return '<a class="row" href="#/invoice/' + v.id + '"><div class="row-main"><b>' + esc(v.number) + '</b><span class="sub">' + esc(v.status === 'paid' ? 'Paid' : v.due_date ? 'Due ' + nice(v.due_date) : '') + '</span></div><div class="row-side"><span class="pill inv-' + invState(v) + '">' + esc(invState(v) === 'overdue' ? 'Overdue' : label(INV_ST, v.status)) + '</span><span class="amt">' + money(v.total) + '</span></div></a>'; }).join('') || '<p class="muted">No invoice yet.</p>') +
+          ((d.invoices || []).some(function (v) { return v.status === 'draft' || v.status === 'sent'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
         '<section class="card"><h2>Service location</h2>' + (loc ? '<p>' + esc(loc) + (j.location ? '' : ' <span class="muted small">(client address)</span>') + '</p>' +
           '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Map" src="https://www.google.com/maps?q=' + encodeURIComponent(loc) + '&output=embed"></iframe>' +
           '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(mapsQ(loc)) + '">Open in Google Maps</a>'
@@ -361,6 +368,7 @@
       [].forEach.call(view.querySelectorAll('[data-js]'), function (b) {
         b.addEventListener('click', function () { api('jobs/' + j.id, { method: 'PUT', body: { status: b.getAttribute('data-js') } }).then(function () { toast('Updated'); return job(j.id); }).catch(fail); });
       });
+      var mi = document.getElementById('mkinv'); if (mi) mi.addEventListener('click', function () { mi.disabled = true; makeInvoice(j.id).catch(function (e) { mi.disabled = false; fail(e); }); });
       var omw = document.getElementById('omw');
       if (omw) omw.addEventListener('click', function () { api('jobs/' + j.id + '/text', { method: 'POST', body: { key: 'on_my_way' } }).then(function (r) { sendText(r.text); }).catch(fail); });
       var nf = document.getElementById('nform');
@@ -397,30 +405,39 @@
     });
   }
 
+  var ROLE_L = [['owner', 'Owner (everything)'], ['office', 'Office (billing and records)'], ['tech', 'Tech (their own jobs)']];
   function settings() {
     setTab('settings');
-    return Promise.all([api('me'), api('users'), api('automations')]).then(function (r) {
-      var me = r[0].user, us = r[1], au = r[2].automations;
+    var tech = ME.role === 'tech', owner = ME.role === 'owner';
+    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings')]).then(function (r) {
+      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {};
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
-        '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + ')</p><button class="btn wide" id="out">Sign out</button></section>' +
+        '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
+        (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
-          au.map(function (a) { return '<form class="auto form" data-key="' + esc(a.key) + '"><label class="check"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label><textarea name="template" rows="3" maxlength="600">' + esc(a.template) + '</textarea><button class="btn sm" type="submit">Save</button></form>'; }).join('') + '</section>' +
-        '<section class="card"><h2>Download your contacts</h2><p class="muted">A spreadsheet file of every lead and customer.</p><a class="btn wide" href="/crm/api/export">Download CSV</a></section>' +
+          au.map(function (a) { return '<form class="auto form" data-key="' + esc(a.key) + '"><label class="check"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label><textarea name="template" rows="3" maxlength="600">' + esc(a.template) + '</textarea><button class="btn sm" type="submit">Save</button></form>'; }).join('') + '</section>') +
+        (owner ? '<section class="card"><h2>Download your contacts</h2><p class="muted">A spreadsheet file of every lead and customer.</p><a class="btn wide" href="/crm/api/export">Download CSV</a></section>' : '') +
         '<section class="card"><h2>Change password</h2><form id="pw" class="form"><label>Current password<input type="password" name="current" required autocomplete="current-password"></label><label>New password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label><button class="btn solid wide" type="submit">Change password</button></form></section>' +
-        '<section class="card"><h2>People who can sign in</h2>' + us.users.map(function (u) {
-          return '<div class="row"><div class="row-main"><b>' + esc(u.name) + '</b><span class="sub">' + esc(u.username) + '</span></div>' + (u.id === us.me ? '<span class="muted small">You</span>' : '<button class="btn sm danger" data-rm="' + u.id + '">Remove</button>') + '</div>';
+        (us ? '<section class="card"><h2>Your team</h2><p class="muted small">Owner sees everything, including money. Office can bill and keep records. Tech sees only the jobs assigned to them, can mark them started or done, add notes and start an invoice. Only the owner can add or remove people.</p>' + us.users.map(function (u, i) {
+          return '<div class="row"><div class="row-main"><b>' + esc(u.name) + '</b><span class="sub">' + esc(u.username) + '</span></div><div class="row-side">' +
+            (owner && u.id !== us.me && i > 0 ? '<select class="rolesel" data-uid="' + u.id + '">' + opts(ROLE_L.map(function (x) { return [x[0], x[0][0].toUpperCase() + x[0].slice(1)]; }), u.role) + '</select><button class="btn sm danger" data-rm="' + u.id + '">Remove</button>' : '<span class="pill">' + esc(i === 0 ? 'Owner' : (u.role || 'tech').replace(/^./, function (c) { return c.toUpperCase(); })) + '</span>' + (u.id === us.me ? ' <span class="muted small">You</span>' : '')) + '</div></div>';
         }).join('') +
-        '<form id="adduser" class="form"><h3>Add a person</h3><label>Name<input name="name" required maxlength="60"></label><label>Username<input name="username" required maxlength="40" autocapitalize="none" autocomplete="off"></label><label>Password for them (10 characters or more)<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><button class="btn wide" type="submit">Add person</button></form></section>';
+        (owner ? '<form id="adduser" class="form"><h3>Add a team member</h3><label>Name<input name="name" required maxlength="60"></label><label>Username<input name="username" required maxlength="40" autocapitalize="none" autocomplete="off"></label><label>Role<select name="role">' + opts(ROLE_L, 'tech') + '</select></label><label>Starting password for them (10 characters or more)<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><p class="muted small">Give them the password in person. They can change it in Settings.</p><button class="btn wide" type="submit">Add team member</button></form>' : '') + '</section>' : '');
       document.getElementById('out').addEventListener('click', function () { api('logout', { method: 'POST' }).then(function () { location.replace('/crm/login'); }).catch(fail); });
       [].forEach.call(view.querySelectorAll('form.auto'), function (f) {
         f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
       });
+      var payf = document.getElementById('payf');
+      if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       var pw = document.getElementById('pw');
       pw.addEventListener('submit', function (e) { e.preventDefault(); api('password', { method: 'POST', body: formData(pw) }).then(function () { toast('Password changed'); pw.reset(); }).catch(fail); });
-      var au = document.getElementById('adduser');
-      au.addEventListener('submit', function (e) { e.preventDefault(); api('users', { method: 'POST', body: formData(au) }).then(function () { toast('Added'); return settings(); }).catch(fail); });
+      var adu = document.getElementById('adduser');
+      if (adu) adu.addEventListener('submit', function (e) { e.preventDefault(); api('users', { method: 'POST', body: formData(adu) }).then(function () { toast('Added'); teamCache = null; return settings(); }).catch(fail); });
+      [].forEach.call(view.querySelectorAll('.rolesel'), function (sel) {
+        sel.addEventListener('change', function () { api('users/' + sel.getAttribute('data-uid'), { method: 'PUT', body: { role: sel.value } }).then(function () { toast('Role changed. They sign in again.'); teamCache = null; }).catch(fail); });
+      });
       [].forEach.call(view.querySelectorAll('[data-rm]'), function (b) {
-        b.addEventListener('click', function () { if (!confirm('Remove this person? They will be signed out.')) return; api('users/' + b.getAttribute('data-rm'), { method: 'DELETE' }).then(function () { return settings(); }).catch(fail); });
+        b.addEventListener('click', function () { if (!confirm('Remove this person? They will be signed out.')) return; api('users/' + b.getAttribute('data-rm'), { method: 'DELETE' }).then(function () { teamCache = null; return settings(); }).catch(fail); });
       });
     });
   }
@@ -600,7 +617,7 @@
         '<label>Business<select id="ibiz"><option value="">Pick from the trade</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select></label>' +
         '<label>Label for this list<input id="isrc" maxlength="60" value="Upload ' + esc(nice(today())) + '"></label>' +
         '<p class="muted small">Anyone already in the CRM with the same phone or email is skipped. Uploaded leads never get automatic texts.</p>' +
-        '<button class="btn solid wide" id="igo">Add ' + body.length + (body.length === 1 ? ' lead' : ' leads') + '</button></section>';
+        '<button class="btn solid wide" id="igo">Add ' + body.length + ' leads</button></section>';
       document.getElementById('igo').addEventListener('click', function () {
         var map = {}; [].forEach.call(m.querySelectorAll('[data-col]'), function (s) { if (s.value) (map[s.value] = map[s.value] || []).push(+s.getAttribute('data-col')); });
         if (!map.name && !map.company) { toast('Match at least a Name or Company column.', true); return; }
@@ -610,7 +627,7 @@
         });
         var btn = this; btn.disabled = true; btn.textContent = 'Adding...';
         api('contacts/import', { method: 'POST', body: { rows: out, status: document.getElementById('idest').value, business: document.getElementById('ibiz').value, source: document.getElementById('isrc').value } }).then(function (r) {
-          m.innerHTML = '<section class="card"><h2>Added ' + r.added + (r.added === 1 ? ' lead' : ' leads') + '</h2><p>' + (r.dupes ? r.dupes + (r.dupes === 1 ? ' was' : ' were') + ' already in the CRM and skipped. ' : '') + (r.blank ? r.blank + (r.blank === 1 ? ' row had no name and was skipped.' : ' rows had no name and were skipped.') : '') + '</p>' +
+          m.innerHTML = '<section class="card"><h2>Added ' + r.added + ' leads</h2><p>' + (r.dupes ? r.dupes + ' were already in the CRM and were skipped. ' : '') + (r.blank ? r.blank + ' rows had no name and were skipped.' : '') + '</p>' +
             '<a class="btn solid" href="' + (document.getElementById('idest') && document.getElementById('idest').value === 'new' ? '#/pipeline' : '#/leads/prospect') + '">See them</a> <a class="btn" href="#/calls/prospects">Start calling</a></section>';
         }).catch(function (e) { btn.disabled = false; btn.textContent = 'Add leads'; fail(e); });
       });
@@ -623,6 +640,111 @@
       else toast('Pick a file or paste your list.', true);
     });
     return Promise.resolve();
+  }
+
+  var teamCache = null;
+  function teamList() {
+    if (ME.role === 'tech') return Promise.resolve([]);
+    if (teamCache) return Promise.resolve(teamCache);
+    return api('users').then(function (d) { teamCache = d.users; return teamCache; }).catch(function () { return []; });
+  }
+  // ---------- invoices ----------
+  var INV_ST = [['draft', 'Draft'], ['sent', 'Sent'], ['paid', 'Paid'], ['void', 'Void']];
+  function invState(v) { return v.status === 'sent' && v.due_date && v.due_date < today() ? 'overdue' : v.status; }
+  function invRow(v) {
+    var st = invState(v);
+    return '<a class="row" href="#/invoice/' + v.id + '"><div class="row-main"><b>' + esc(v.number) + ' · ' + esc(v.contact_company && v.contact_company !== v.contact_name ? v.contact_company : v.contact_name) + '</b>' +
+      '<span class="sub">' + esc([v.job_title, v.status === 'paid' ? 'Paid ' + when(v.paid_at) : v.due_date ? 'Due ' + nice(v.due_date) : ''].filter(Boolean).join(' · ')) + '</span></div>' +
+      '<div class="row-side">' + bizTag(v.business) + '<span class="pill inv-' + st + '">' + (st === 'overdue' ? 'Overdue' : esc(label(INV_ST, v.status))) + '</span><span class="amt">' + money(v.total) + '</span></div></a>';
+  }
+  function invoices(status) {
+    setTab('invoices'); status = status || 'open';
+    return api('invoices?status=' + status).then(function (d) {
+      var s = d.summary;
+      view.innerHTML = '<div class="bar"><h1>Invoices</h1></div>' +
+        (s ? '<div class="stats"><a class="stat" href="#/invoices/sent"><b>' + money(s.owed) + '</b><span>Owed on ' + s.owed_n + '</span></a><a class="stat" href="#/invoices/overdue"><b>' + money(s.overdue) + '</b><span>Overdue on ' + s.overdue_n + '</span></a>' +
+          '<a class="stat" href="#/invoices/paid"><b>' + money(s.paid_month) + '</b><span>Paid this month</span></a><a class="stat" href="#/invoices/draft"><b>' + s.drafts + '</b><span>Drafts to send</span></a></div>' : '') +
+        '<div class="chips">' + [['open', 'Open'], ['draft', 'Drafts'], ['sent', 'Sent'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['void', 'Void'], ['all', 'All']].map(function (x) {
+          return '<a class="chip' + (status === x[0] ? ' on' : '') + '" href="#/invoices/' + x[0] + '">' + x[1] + '</a>'; }).join('') + '</div>' +
+        '<section class="card list">' + (d.invoices.map(invRow).join('') || '<p class="muted">No invoices here. Open a job and tap Make invoice, or ask Jarvis.</p>') + '</section>';
+    });
+  }
+  function makeInvoice(jobId) {
+    return api('invoices', { method: 'POST', body: { job_id: jobId } }).then(function (r) { toast('Invoice drafted'); location.hash = '#/invoice/' + r.id; });
+  }
+  function invoiceLink(v) { return location.origin + '/crm/i/' + v.token; }
+  function invoice(id) {
+    setTab('invoices');
+    return api('invoices/' + id).then(function (d) {
+      var v = d.invoice, items = []; try { items = JSON.parse(v.items); } catch (e) {}
+      var st = invState(v), draft = v.status === 'draft', closed = v.status === 'paid' || v.status === 'void';
+      var canBill = ME.role !== 'tech';
+      var who = v.contact_company && v.contact_company !== v.contact_name ? v.contact_company : v.contact_name;
+      function lineRow(it, i) {
+        return '<div class="iline" data-i="' + i + '"><input class="idesc" maxlength="300" placeholder="Work or part" value="' + esc(it.desc) + '"' + (draft ? '' : ' disabled') + '>' +
+          '<input class="iqty" inputmode="decimal" maxlength="8" value="' + esc(it.qty) + '"' + (draft ? '' : ' disabled') + ' aria-label="Qty">' +
+          '<input class="iprice" inputmode="decimal" maxlength="12" value="' + esc(it.price) + '"' + (draft ? '' : ' disabled') + ' aria-label="Price">' +
+          (draft ? '<button class="btn sm" type="button" data-rmline="' + i + '" aria-label="Remove line">X</button>' : '') + '</div>';
+      }
+      view.innerHTML = '<div class="bar"><h1>Invoice ' + esc(v.number) + '</h1><span class="pill inv-' + st + '">' + (st === 'overdue' ? 'Overdue' : esc(label(INV_ST, v.status))) + '</span></div>' +
+        '<section class="card"><div class="facts"><div><span>Bill to</span><a href="#/contact/' + v.contact_id + '"><b>' + esc(who) + '</b></a>' + (who !== v.contact_name ? '<small>' + esc(v.contact_name) + '</small>' : '') + '</div>' +
+        '<div><span>Job</span>' + (v.job_id ? '<a href="#/job/' + v.job_id + '"><b>' + esc(v.job_title) + '</b></a>' : '<b>None</b>') + '</div>' +
+        '<div><span>Total</span><b id="itotal">' + money(v.total) + '</b></div><div><span>' + (v.status === 'paid' ? 'Paid' : 'Due') + '</span><b>' + esc(v.status === 'paid' ? when(v.paid_at) + (v.paid_method ? ' · ' + v.paid_method : '') : v.due_date ? nice(v.due_date) : 'On receipt') + '</b></div></div></section>' +
+        '<form class="card form" id="iform"><h2>Lines</h2><div class="ihead"><span>Work or part</span><span>Qty</span><span>Price</span></div><div id="ilines">' + items.map(lineRow).join('') + '</div>' +
+        (draft ? '<button class="btn sm" type="button" id="addline">+ Add a line</button>' : '') +
+        '<div class="two"><label>Tax %<input name="tax_rate" inputmode="decimal" maxlength="6" value="' + esc(v.tax_rate || 0) + '"' + (draft ? '' : ' disabled') + '></label>' +
+        '<label>Due date<input name="due_date" type="date" value="' + esc(v.due_date) + '"' + (closed ? ' disabled' : '') + '></label></div>' +
+        '<label>Online pay link (Stripe, Square, Mercury or PayPal)<input name="pay_link" maxlength="500" placeholder="https://..." value="' + esc(v.pay_link) + '"' + (closed ? ' disabled' : '') + '></label>' +
+        '<label>Note to the customer<textarea name="notes" rows="2" maxlength="1000"' + (closed ? ' disabled' : '') + '>' + esc(v.notes) + '</textarea></label>' +
+        (closed ? '' : '<button class="btn solid wide" type="submit">Save</button>') + '</form>' +
+        (canBill && !closed ? '<section class="card"><h2>Send it</h2><p class="muted small">Send opens Gmail or your messages app with the invoice link filled in. Nothing goes out until you tap send there. The customer sees the invoice at its own private link.</p>' +
+          '<div class="acts"><button class="btn solid" id="semail">Send by email</button><button class="btn" id="stext">Send by text</button><button class="btn" id="slink">Copy the link</button>' +
+          (v.status === 'sent' ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(invoiceLink(v)) + '">See what they see</a>' : '') + '</div>' +
+          (!d.pay_instructions && !v.pay_link ? '<p class="muted small">Tip: add how customers can pay (Zelle, check, card) in Settings so it shows on every invoice.</p>' : '') + '</section>' : '') +
+        (canBill && !closed ? '<section class="card"><h2>Got paid?</h2><div class="two"><label>How<select id="pmeth">' + opts(d.pay_methods.map(function (x) { return [x, x]; }), 'Zelle') + '</select></label><div></div></div><button class="btn solid wide" id="ipaid">Mark paid</button></section>' : '') +
+        (ME.role === 'tech' && draft ? '<section class="card"><p class="muted">Saved as a draft. The office checks it and sends it to the customer.</p></section>' : '') +
+        (canBill ? '<section class="card">' + (draft ? '<button class="btn danger wide" id="idel">Delete this draft</button>' : v.status === 'sent' ? '<button class="btn danger wide" id="ivoid">Void this invoice</button>' : v.status === 'paid' ? '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(invoiceLink(v)) + '">Open the paid receipt</a>' : '') + '</section>' : '');
+      var lines = document.getElementById('ilines');
+      function readItems() { return [].map.call(lines.querySelectorAll('.iline'), function (r) { return { desc: r.querySelector('.idesc').value, qty: r.querySelector('.iqty').value, price: r.querySelector('.iprice').value }; }); }
+      function retotal() {
+        var sub = readItems().reduce(function (a, it) { return a + (parseFloat(it.qty) || 0) * (parseFloat(String(it.price).replace(/[$,]/g, '')) || 0); }, 0);
+        var rate = parseFloat(document.querySelector('[name=tax_rate]').value) || 0;
+        document.getElementById('itotal').textContent = money(Math.round((sub + sub * rate / 100) * 100) / 100);
+      }
+      if (draft) {
+        view.querySelector('#iform').addEventListener('input', retotal);
+        document.getElementById('addline').addEventListener('click', function () { lines.insertAdjacentHTML('beforeend', lineRow({ desc: '', qty: 1, price: '' }, lines.children.length)); });
+        lines.addEventListener('click', function (e) { var b = e.target.closest('[data-rmline]'); if (b) { b.parentNode.remove(); retotal(); } });
+      }
+      function save() {
+        var f = document.getElementById('iform'), fv = function (n) { return f.querySelector('[name=' + n + ']').value; }, b = { due_date: fv('due_date'), pay_link: fv('pay_link'), notes: fv('notes') };
+        if (draft) { b.items = readItems(); b.tax_rate = fv('tax_rate'); }
+        return api('invoices/' + v.id, { method: 'PUT', body: b });
+      }
+      var iform = document.getElementById('iform');
+      if (!closed) iform.addEventListener('submit', function (e) { e.preventDefault(); save().then(function () { toast('Saved'); return invoice(v.id); }).catch(fail); });
+      function send(via) {
+        save().then(function () { return api('invoices/' + v.id); }).then(function (d2) {
+          var x = d2.invoice, link = invoiceLink(x);
+          if (!(x.total > 0)) throw new Error('The total is $0. Add a price first.');
+          var first = String(x.contact_name || '').split(' ')[0];
+          var msg = 'Hi ' + first + ', here is your invoice ' + x.number + ' from J&J for ' + money(x.total) + (x.due_date ? ', due ' + nice(x.due_date) : '') + ': ' + link + '\n\nThank you,\nJaden';
+          return api('invoices/' + v.id + '/send', { method: 'POST', body: { via: via } }).then(function () {
+            if (via === 'email') window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(x.contact_email) + '&su=' + encodeURIComponent('Invoice ' + x.number + ' from J&J') + '&body=' + encodeURIComponent(msg.replace(': ' + link, '.\n\nView and pay it here: ' + link)), '_blank', 'noopener');
+            else if (via === 'text') location.href = smsLink(x.contact_phone, msg);
+            else if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link copied'); }).catch(function () { prompt('Copy this link', link); });
+            else prompt('Copy this link', link);
+            setTimeout(function () { invoice(v.id); }, 700);
+          });
+        }).catch(fail);
+      }
+      var se = document.getElementById('semail'); if (se) se.addEventListener('click', function () { send('email'); });
+      var stx = document.getElementById('stext'); if (stx) stx.addEventListener('click', function () { send('text'); });
+      var sl = document.getElementById('slink'); if (sl) sl.addEventListener('click', function () { send('link'); });
+      var ip = document.getElementById('ipaid'); if (ip) ip.addEventListener('click', function () { if (!confirm('Mark ' + v.number + ' paid?')) return; api('invoices/' + v.id + '/paid', { method: 'POST', body: { method: document.getElementById('pmeth').value } }).then(function () { toast('Marked paid'); return invoice(v.id); }).catch(fail); });
+      var iv = document.getElementById('ivoid'); if (iv) iv.addEventListener('click', function () { if (!confirm('Void ' + v.number + '? Its link stops working for the customer.')) return; api('invoices/' + v.id + '/void', { method: 'POST' }).then(function () { toast('Voided'); return invoice(v.id); }).catch(fail); });
+      var idl = document.getElementById('idel'); if (idl) idl.addEventListener('click', function () { if (!confirm('Delete this draft?')) return; api('invoices/' + v.id, { method: 'DELETE' }).then(function () { toast('Deleted'); location.hash = v.job_id ? '#/job/' + v.job_id : '#/invoices'; }).catch(fail); });
+    });
   }
 
   // ---------- emails ----------
@@ -648,7 +770,7 @@
   }
 
   // ---------- brain ----------
-  var ACT_LABEL = { draft_text: 'Text', draft_email: 'Email', set_follow_up: 'Follow-up', set_status: 'Status', add_note: 'Note', create_job: 'New job', create_lead: 'New lead', open: 'Open' };
+  var ACT_LABEL = { draft_text: 'Text', draft_email: 'Email', set_follow_up: 'Follow-up', set_status: 'Status', add_note: 'Note', create_job: 'New job', create_lead: 'New lead', create_invoice: 'Invoice', open: 'Open' };
   function actionCard(a, i) {
     var t = a.type, bodyTxt = '';
     if (t === 'draft_text') bodyTxt = a.body;
@@ -658,8 +780,10 @@
     else if (t === 'add_note') bodyTxt = a.body;
     else if (t === 'create_job') bodyTxt = [a.title, a.amount != null ? money(a.amount) : '', a.scheduled_for ? nice(a.scheduled_for) + (a.start_time ? ' ' + time12(a.start_time) : '') : '', a.location || ''].filter(Boolean).join(' · ');
     else if (t === 'create_lead') bodyTxt = [a.name, a.company, a.phone, a.email].filter(Boolean).join(' · ');
+    else if (t === 'create_invoice') bodyTxt = (a.items && a.items.length ? a.items.map(function (it) { return (it.qty && it.qty != 1 ? it.qty + ' x ' : '') + it.desc + ' ' + money(it.price); }).join('\n') : 'Invoice from the job') + (a.due_days != null ? '\nDue in ' + a.due_days + ' days' : '');
     else if (t === 'open') bodyTxt = 'Open the record';
-    var btn = t === 'draft_text' ? 'Send from my phone' : t === 'draft_email' ? 'Open in Gmail' : t === 'open' ? 'Open' : 'Do it';
+    var btn = t === 'draft_text' ? 'Send from my phone' : t === 'draft_email' ? 'Open in Gmail' : t === 'open' ? 'Open' : t === 'create_invoice' ? 'Draft invoice' : 'Do it';
+    if (a.done) return '<div class="act done"><b class="nk">' + esc(ACT_LABEL[t] || t) + '</b><p>' + esc(bodyTxt) + '</p><span class="tag later">Done</span>' + (a.link ? ' <a class="btn sm" href="' + esc(a.link) + '">Open</a>' : '') + '</div>';
     return '<div class="act"><b class="nk">' + esc(ACT_LABEL[t] || t) + '</b><p>' + esc(bodyTxt) + '</p><button class="btn sm solid" data-act="' + i + '">' + btn + '</button></div>';
   }
   function runAction(a) {
@@ -680,6 +804,7 @@
       case 'add_note': return api('contacts/' + cid + '/notes', { method: 'POST', body: { body: a.body } });
       case 'create_job': return api('jobs', { method: 'POST', body: { contact_id: cid, title: a.title, amount: a.amount, status: a.status, scheduled_for: a.scheduled_for, start_time: a.start_time, hours: a.hours, location: a.location, service: a.service, details: a.details } }).then(function (r) { location.hash = '#/job/' + r.id; });
       case 'create_lead': return api('contacts', { method: 'POST', body: { name: a.name || a.company, company: a.company, phone: a.phone, email: a.email, address: a.address, service: a.service, details: a.details, kind: 'lead', status: 'new' } }).then(function (r) { location.hash = '#/contact/' + r.id; });
+      case 'create_invoice': return api('invoices', { method: 'POST', body: { job_id: a.job_id, contact_id: cid, items: a.items, due_days: a.due_days, notes: a.notes } }).then(function (r) { location.hash = '#/invoice/' + r.id; });
       case 'open': location.hash = '#/contact/' + cid; return Promise.resolve();
     }
     return Promise.reject(new Error('Unknown action'));
@@ -731,7 +856,8 @@
     var h = raw.split('/');
     var p;
     window.scrollTo(0, 0);
-    if (fab) fab.style.display = h[0] === 'brain' ? 'none' : '';
+    if (fab && fab.isConnected) fab.style.display = h[0] === 'brain' ? 'none' : '';
+    if (ME.role === 'tech' && ['', 'job', 'jobs', 'invoices', 'invoice', 'settings', 'contact'].indexOf(h[0]) < 0) h = [''];
     switch (h[0]) {
       case '': p = home(); break;
       case 'leads': p = contacts('lead', h[1] || '', '', trade); break;
@@ -744,6 +870,8 @@
       case 'settings': p = settings(); break;
       case 'emails': p = emails(h[1]); break;
       case 'pipeline': p = pipeline(); break;
+      case 'invoices': p = invoices(h[1]); break;
+      case 'invoice': p = invoice(h[1]); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;
       case 'import': p = importLeads(); break;
@@ -761,5 +889,11 @@
   var bs = document.getElementById('bizswitch');
   if (bs) { bs.value = curBiz(); bs.addEventListener('change', function () { try { localStorage.setItem('jjcrm_biz', bs.value); } catch (e) {} menu(false); route(); }); }
   window.addEventListener('hashchange', route);
-  route();
+  api('me').then(function (d) {
+    ME = d.user;
+    document.body.classList.add('role-' + ME.role);
+    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (['home', 'jobs', 'invoices', 'settings'].indexOf(t) < 0) a.style.display = 'none'; });
+    if (ME.role === 'tech' && fab) fab.remove();
+    if (ME.role === 'tech' && bs) bs.style.display = 'none';
+  }).catch(function () {}).then(route);
 })();
