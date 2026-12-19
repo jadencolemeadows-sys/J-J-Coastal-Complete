@@ -1103,3 +1103,37 @@ html.js .rv.in { opacity: 1; transform: none; }
 section.alt + section.alt { background: var(--slate-d); }
 section.alt + section.alt + section.alt { background: var(--slate); }
 section.alt + section.alt + section.alt + section.alt { background: var(--slate-d); }
+
+/* ===== Phone and tablet: slim header, full-screen menu (Dec 19) ===== */
+@media (max-width: 999px) {
+  header.site { padding-top: env(safe-area-inset-top); }
+  header.site .bar { min-height: 0; padding-top: 8px; padding-bottom: 8px; }
+  header.site .wordmark { font-size: 24px; }
+  header.site .wordmark small { font-size: 11px; margin-top: 2px; }
+  header.site details.menu > summary { min-height: 40px; padding: 0 14px; font-size: 15px; }
+
+  /* logo and the close button stay on top of the open menu */
+  header.site .bar > a, header.site details.menu > summary { position: relative; z-index: 2; }
+  html.menu-open, html.menu-open body { overflow: hidden; }
+  html.menu-open header.site { z-index: 60; box-shadow: none; }
+
+  header.site details.menu[open] nav.mainnav {
+    position: fixed; inset: 0; z-index: 1;
+    width: 100%; height: 100vh; height: 100dvh; max-height: none;
+    margin: 0; border: 0; border-radius: 0; box-shadow: none;
+    background: var(--slate-dd);
+    padding: calc(var(--hh, 60px) + 12px) var(--gutter) calc(28px + env(safe-area-inset-bottom));
+    overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+    animation: menuIn .18s ease-out;
+  }
+  header.site details.menu[open] nav.mainnav a.l {
+    padding: 15px 0; font-family: var(--serif); font-weight: 400; font-size: 26px; line-height: 1.2;
+    color: #fff; border-bottom: 1px solid rgba(255,255,255,0.12);
+  }
+  header.site details.menu[open] nav.mainnav a.l.worx { color: var(--blue); font-style: italic; }
+  header.site details.menu[open] nav.mainnav a.l:hover { background: none; color: var(--blue); }
+  header.site details.menu[open] .mreach { padding: 26px 0 0; gap: 10px; margin-top: auto; }
+  header.site details.menu[open] .mreach .btn { min-height: 52px; font-size: 17px; }
+}
+@keyframes menuIn { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { header.site details.menu[open] nav.mainnav { animation: none; } }
