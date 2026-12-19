@@ -103,7 +103,27 @@
       return '<option value="' + esc(v) + '"' + (v === cur ? ' selected' : '') + '>' + esc(l) + '</option>';
     }).join('');
   }
-  function setTab(t) { [].forEach.call(document.querySelectorAll('[data-tab]'), function (a) { a.classList.toggle('on', a.getAttribute('data-tab') === t); }); }
+  // Side menu groups; each page's own tab shows as a pill row on top of the page.
+  var GROUPS = [
+    ['pipeline', [['pipeline', 'Pipeline', '#/pipeline'], ['calls', 'Call list', '#/calls']]],
+    ['contacts', [['leads', 'Leads', '#/leads'], ['customers', 'Customers', '#/customers'], ['all', 'Everyone', '#/all']]],
+    ['jobs', [['jobs', 'Jobs', '#/jobs'], ['quotes', 'Quotes', '#/quotes']]],
+    ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports']]],
+    ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails']]],
+    ['marketing', [['addleads', 'Find leads', '#/addleads'], ['ads', 'Facebook ads', '#/ads']]],
+    ['team', [['time', 'Timesheets', '#/time'], ['map', 'Team map', '#/map']]]
+  ];
+  var TECH_OK_TABS = ['home', 'jobs', 'invoices', 'settings', 'time'];
+  function setTab(t) {
+    if (t === 'scan') t = 'addleads';
+    var g = null; GROUPS.forEach(function (x) { if (x[1].some(function (y) { return y[0] === t; })) g = x; });
+    var key = g ? g[0] : t;
+    [].forEach.call(document.querySelectorAll('[data-tab]'), function (a) { a.classList.toggle('on', a.getAttribute('data-tab') === key); });
+    var st = document.getElementById('subtabs'); if (!st) return;
+    var items = g ? g[1].filter(function (y) { return !(ME && ME.role === 'tech' && TECH_OK_TABS.indexOf(y[0]) < 0) && !(ME && ME.role !== 'owner' && y[0] === 'bank'); }) : [];
+    st.hidden = items.length < 2;
+    st.innerHTML = items.length < 2 ? '' : items.map(function (y) { return '<a href="' + y[2] + '"' + (y[0] === t ? ' class="on"' : '') + '>' + y[1] + '</a>'; }).join('');
+  }
   function followTag(d) {
     if (!d) return '';
     var cls = d < today() ? 'late' : d === today() ? 'due' : 'later';
@@ -176,7 +196,7 @@
       var chips = kind === 'lead' ? '<div class="chips">' + [['', 'Open'], ['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost'], ['prospect', 'Prospects'], ['all', 'All']].map(function (s) {
         return '<a class="chip' + ((status || '') === s[0] ? ' on' : '') + '" href="#/leads' + (s[0] ? '/' + s[0] : '') + '">' + s[1] + '</a>';
       }).join('') + '</div>' : '';
-      var tabs = '<div class="chips">' + [['lead', 'Leads', '#/leads'], ['customer', 'Customers', '#/customers'], ['', 'Everyone', '#/all']].map(function (x) { return '<a class="chip' + (kind === x[0] ? ' on' : '') + '" href="' + x[2] + '">' + x[1] + '</a>'; }).join('') + '</div>';
+      var tabs = '';
       view.innerHTML = '<div class="bar"><h1>' + (kind === 'lead' ? 'Leads' : kind === 'customer' ? 'Customers' : 'Everyone') + '</h1><a class="btn solid sm" href="#/new/' + (kind || 'lead') + '">+ New ' + (kind === 'customer' ? 'customer' : 'lead') + '</a></div>' + tabs +
         '<form class="search"><input type="search" name="q" placeholder="Search name, phone, email, address" value="' + esc(q || '') + '">' + tradeFilter(trade, kind === 'lead' ? '#/leads' + (status ? '/' + status : '') : kind === 'customer' ? '#/customers' : '#/all') + '</form>' + chips +
         (kind === 'lead' && !status ? '<p class="muted small pad">Customers are under Customers. Cold emails and prospects show under Prospects or Everyone.</p>' : '') +
@@ -1879,7 +1899,7 @@
   api('me').then(function (d) {
     ME = d.user;
     document.body.classList.add('role-' + ME.role);
-    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (['home', 'jobs', 'invoices', 'settings', 'time'].indexOf(t) < 0) a.style.display = 'none'; });
+    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (t === 'money') { a.setAttribute('href', '#/invoices'); a.textContent = 'Invoices'; } if (t === 'team') a.textContent = 'Timesheets'; if (['home', 'jobs', 'money', 'settings', 'team'].indexOf(t) < 0) a.style.display = 'none'; });
     if (ME.role === 'tech' && fab) fab.remove();
     if (ME.role === 'tech' && bs) bs.style.display = 'none';
     return api('pipelines').then(function (p) { applyStages(p.stages); }).catch(function () {});
