@@ -13,3 +13,9 @@ database_id = "70582772-472b-4aae-bbaf-53028564f1e8"
 binding = "DB"
 database_name = "jj-coastal-crm"
 database_id = "70582772-472b-4aae-bbaf-53028564f1e8"
+
+[ai]
+binding = "AI"
+
+[env.preview.ai]
+binding = "AI"

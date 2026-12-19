@@ -29,8 +29,8 @@ export async function saveLead(env, lead) {
       await db.prepare("UPDATE contacts SET follow_up = ?, urgent = MAX(urgent, ?), status = CASE WHEN kind = 'lead' AND status IN ('lost','won') THEN 'new' ELSE status END, updated_at = datetime('now') WHERE id = ?")
         .bind(today, lead.urgent ? 1 : 0, id).run();
     } else {
-      const r = await db.prepare("INSERT INTO contacts (kind, status, name, company, phone, email, address, service, source, urgent, follow_up, details) VALUES ('lead','new',?,?,?,?,?,?,?,?,?,?)")
-        .bind(name, lead.company || null, lead.phone || null, lead.email || null, lead.address || null, lead.service || null, lead.source || 'Website form', lead.urgent ? 1 : 0, today, (lead.summary || '').slice(0, 500) || null)
+      const r = await db.prepare("INSERT INTO contacts (kind, status, name, company, phone, email, address, service, business, source, urgent, follow_up, details) VALUES ('lead','new',?,?,?,?,?,?,?,?,?,?,?)")
+        .bind(name, lead.company || null, lead.phone || null, lead.email || null, lead.address || null, lead.service || null, /industrial|millwright|welding/i.test(lead.service || '') ? 'J&J Industrial Worx' : 'J&J Coastal', lead.source || 'Website form', lead.urgent ? 1 : 0, today, (lead.summary || '').slice(0, 500) || null)
         .run();
       id = r.meta.last_row_id;
     }

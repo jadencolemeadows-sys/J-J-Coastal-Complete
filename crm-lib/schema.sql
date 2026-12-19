@@ -50,3 +50,4 @@ CREATE UNIQUE INDEX IF NOT EXISTS notes_ext ON notes(ext_id);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS automations (key TEXT PRIMARY KEY, name TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, template TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS text_queue (id INTEGER PRIMARY KEY, ext TEXT UNIQUE, automation_key TEXT, contact_id INTEGER NOT NULL, job_id INTEGER, phone TEXT NOT NULL, body TEXT NOT NULL, due_date TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', created_at TEXT NOT NULL DEFAULT (datetime('now')), done_at TEXT);
+CREATE TABLE IF NOT EXISTS brain_messages (id INTEGER PRIMARY KEY, role TEXT NOT NULL, content TEXT NOT NULL, actions TEXT, user_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));

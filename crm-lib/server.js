@@ -6,6 +6,7 @@ import { APP_JS, APP_CSS, LOGIN_JS } from './ui.js';
 import { todayET } from './leads.js';
 import { ensureAutomations, queueText, queueDayBefore } from './texts.js';
 import { IMPORT_BLOB } from './import-intro.js';
+import { ask } from './brain.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -75,12 +76,16 @@ const orNull = (v) => (v === '' || v == null ? null : v);
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const dateOrNull = (v) => (isDate(v) ? v : null);
 
-const LEAD_STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost'];
+const LEAD_STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost', 'outreach', 'prospect'];
+const BUSINESSES = ['J&J Coastal', 'J&J Industrial Worx'];
+export function bizFor(service) { return /industrial|millwright|welding|fabricat/i.test(service || '') ? 'J&J Industrial Worx' : 'J&J Coastal'; }
+const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
+const OFF_PIPE = "('won','lost','outreach','prospect')";
 const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', 'paid', 'lost'];
 
 // ---------- page shells ----------
-const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;600;700&family=Barlow:wght@400;500;600;700&family=Barlow+Condensed:wght@500;600&display=swap">';
-const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#5B6066"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
+const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">';
+const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#ffffff"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
 
 const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
 <div class="brand"><span>J&amp;J</span> CRM</div>
@@ -99,12 +104,12 @@ ${mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the set
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Brain</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
-<aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><nav class="sidenav">${NAV}</nav></aside>
+<aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
 <div class="scrim" id="scrim"></div>
-<main id="view"><p class="muted pad">Loading...</p></main></div>
+<main id="view"><p class="muted pad">Loading...</p></main><button class="brainfab" id="brainfab" aria-label="Ask the brain">Ask</button></div>
 <script src="/crm/app.js"></script></body></html>`;
 
 const MANIFEST = JSON.stringify({
@@ -161,8 +166,8 @@ async function handleSetup(req, db) {
 }
 
 // ---------- data API (signed in only) ----------
-const CONTACT_COLS = 'id, kind, status, name, company, phone, email, address, service, source, urgent, follow_up, details, created_at, updated_at';
-const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.follow_up, j.details, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
+const CONTACT_COLS = 'id, kind, status, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at';
+const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
 
 function contactFields(d, partial) {
   const out = {};
@@ -174,6 +179,7 @@ function contactFields(d, partial) {
   set('address', orNull(oneLine(d.address, 240)));
   set('service', orNull(oneLine(d.service, 60)));
   set('source', orNull(oneLine(d.source, 60)));
+  if (!partial || 'business' in d || 'service' in d) out.business = BUSINESSES.includes(d.business) ? d.business : bizFor(d.service);
   set('details', orNull(clip(d.details, 2000)));
   set('follow_up', dateOrNull(d.follow_up));
   set('urgent', d.urgent ? 1 : 0);
@@ -192,6 +198,7 @@ function jobFields(d, partial) {
   set('start_time', /^([01]\d|2[0-3]):[0-5]\d$/.test(d.start_time) ? d.start_time : null);
   if (!partial || 'hours' in d) { const h = parseFloat(String(d.hours ?? '')); out.hours = Number.isFinite(h) && h > 0 && h < 1000 ? Math.round(h * 100) / 100 : null; }
   set('location', orNull(oneLine(d.location, 240)));
+  if (!partial || 'business' in d || 'service' in d) out.business = BUSINESSES.includes(d.business) ? d.business : bizFor(d.service);
   set('follow_up', dateOrNull(d.follow_up));
   set('details', orNull(clip(d.details, 4000)));
   return out;
@@ -212,7 +219,7 @@ const csvCell = (v) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-async function api(req, db, user, parts, url) {
+async function api(req, db, user, parts, url, env) {
   const m = req.method;
   const [res, idStr, sub] = parts;
   const id = idStr && /^\d+$/.test(idStr) ? Number(idStr) : null;
@@ -228,16 +235,34 @@ async function api(req, db, user, parts, url) {
   if (res === 'dashboard' && m === 'GET') {
     const today = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET();
     await queueDayBefore(db, today).catch(() => {});
+    const biz = bizParam(url);
     const [fc, fj, nl, up, money, counts] = await db.batch([
-      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up IS NOT NULL AND follow_up <= ? AND NOT (kind = 'lead' AND status IN ('won','lost')) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today),
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.follow_up IS NOT NULL AND j.follow_up <= ? AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today),
-      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`),
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for >= ? AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for, j.start_time LIMIT 50`).bind(today),
-      db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?,1,7) THEN amount END),0) AS paid_month FROM jobs").bind(today),
-      db.prepare("SELECT COUNT(CASE WHEN kind='lead' AND status NOT IN ('won','lost') THEN 1 END) AS open_leads, COUNT(CASE WHEN kind='customer' THEN 1 END) AS customers FROM contacts"),
+      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?2 IS NULL OR business = ?2) AND follow_up IS NOT NULL AND follow_up <= ?1 AND NOT (kind = 'lead' AND status IN ${OFF_PIPE}) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today, biz),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.follow_up IS NOT NULL AND j.follow_up <= ?1 AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today, biz),
+      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?1 IS NULL OR business = ?1) AND kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`).bind(biz),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.scheduled_for >= ?1 AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for, j.start_time LIMIT 50`).bind(today, biz),
+      db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?1,1,7) THEN amount END),0) AS paid_month FROM jobs WHERE (?2 IS NULL OR business = ?2)").bind(today, biz),
+      db.prepare(`SELECT COUNT(CASE WHEN kind='lead' AND status NOT IN ${OFF_PIPE} THEN 1 END) AS open_leads, COUNT(CASE WHEN status='outreach' THEN 1 END) AS outreach, COUNT(CASE WHEN kind='customer' THEN 1 END) AS customers FROM contacts WHERE (?1 IS NULL OR business = ?1)`).bind(biz),
     ]);
     const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
     return json({ ok: true, today, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+  }
+
+  if (res === 'emails' && m === 'GET') {
+    const f = url.searchParams.get('filter') || 'all';
+    const q = oneLine(url.searchParams.get('q'), 80);
+    const rows = await db.prepare(`SELECT c.id, c.name, c.email, c.phone, c.status, c.kind, c.details, c.follow_up,
+      (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out') AS sent_at,
+      (SELECT substr(body, instr(body, 'Subject: ') + 9, instr(substr(body, instr(body, 'Subject: ') + 9), char(10)) - 1) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out' ORDER BY n.id LIMIT 1) AS subject,
+      (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_in') AS replies,
+      (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'auto_reply') AS autos,
+      (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'bounce') AS bounces,
+      (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = c.id AND n.kind IN ('email_in','auto_reply','bounce')) AS last_in
+      FROM contacts c WHERE c.source = 'Intro email' ${q ? 'AND (c.name LIKE ?1 OR c.email LIKE ?1 OR c.details LIKE ?1)' : ''} ORDER BY COALESCE(last_in, sent_at) DESC, c.name`).bind(...(q ? [`%${q.replace(/[%_]/g, '')}%`] : [])).all();
+    let list = rows.results.map((r) => ({ ...r, state: r.replies ? 'replied' : r.bounces ? 'bounced' : r.autos ? 'auto' : r.sent_at ? 'sent' : 'not_sent' }));
+    const counts = list.reduce((a, r) => { a[r.state] = (a[r.state] || 0) + 1; return a; }, { all: list.length });
+    if (f !== 'all') list = list.filter((r) => r.state === f);
+    return json({ ok: true, emails: list, counts });
   }
 
   if (res === 'trades' && m === 'GET') {
@@ -259,8 +284,10 @@ async function api(req, db, user, parts, url) {
       if (kind) { where.push('kind = ?'); args.push(kind); }
       const svc = oneLine(url.searchParams.get('service'), 60);
       if (svc) { where.push('service = ?'); args.push(svc); }
+      const biz = bizParam(url);
+      if (biz) { where.push('business = ?'); args.push(biz); }
       if (status) { where.push('status = ?'); args.push(status); }
-      else if (kind === 'lead' && url.searchParams.get('status') !== 'all') where.push("status NOT IN ('won','lost')");
+      else if (kind === 'lead' && url.searchParams.get('status') !== 'all') where.push(`status NOT IN ${OFF_PIPE}`);
       if (q) {
         const like = `%${q.replace(/[%_]/g, '')}%`, dq = q.replace(/\D/g, '');
         where.push("(name LIKE ? OR company LIKE ? OR phone LIKE ? OR email LIKE ? OR address LIKE ? OR details LIKE ?" + (dq.length >= 3 ? " OR replace(replace(replace(replace(replace(phone,'(',''),')',''),'-',''),' ',''),'.','') LIKE ?" : '') + ')');
@@ -307,7 +334,7 @@ async function api(req, db, user, parts, url) {
       if (!b) return json({ ok: false, error: 'Write a note first.' }, 400);
       const jobId = /^\d+$/.test(String(body.job_id || '')) ? Number(body.job_id) : null;
       await db.batch([
-        db.prepare('INSERT INTO notes (contact_id, job_id, body, author, kind) VALUES (?, ?, ?, ?, ?)').bind(id, jobId, b, user.name || user.username, ['call_out', 'email_draft'].includes(body.kind) ? body.kind : null),
+        db.prepare('INSERT INTO notes (contact_id, job_id, body, author, kind) VALUES (?, ?, ?, ?, ?)').bind(id, jobId, b, user.name || user.username, ['call_out', 'email_draft', 'text_out'].includes(body.kind) ? body.kind : null),
         db.prepare("UPDATE contacts SET updated_at = datetime('now') WHERE id = ?").bind(id),
       ]);
       return json({ ok: true });
@@ -329,6 +356,8 @@ async function api(req, db, user, parts, url) {
       else if (st === 'schedule') { const t = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET(); where = "WHERE j.scheduled_for >= ? AND j.status NOT IN ('lost','paid')"; args = [t]; }
       const svc = oneLine(url.searchParams.get('service'), 60);
       if (svc) { where = (where ? where + ' AND' : 'WHERE') + ' j.service = ?'; args.push(svc); }
+      const biz = bizParam(url);
+      if (biz) { where = (where ? where + ' AND' : 'WHERE') + ' j.business = ?'; args.push(biz); }
       const rows = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id ${where} ORDER BY CASE WHEN j.scheduled_for IS NULL THEN 1 ELSE 0 END, j.scheduled_for, j.start_time, j.id DESC LIMIT 500`).bind(...args).all();
       return json({ ok: true, jobs: rows.results });
     }
@@ -338,6 +367,7 @@ async function api(req, db, user, parts, url) {
       const f = jobFields(body, false);
       if (!f.title) return json({ ok: false, error: 'Give the job a short title.' }, 400);
       f.contact_id = cid;
+      if (!BUSINESSES.includes(body.business) && !body.service) { const cb = await db.prepare('SELECT business FROM contacts WHERE id = ?').bind(cid).first(); if (cb && cb.business) f.business = cb.business; }
       const newId = await insert(db, 'jobs', f);
       if (f.status === 'scheduled' && f.scheduled_for) await queueText(db, 'job_scheduled', cid, newId);
       return json({ ok: true, id: newId });
@@ -402,6 +432,21 @@ async function api(req, db, user, parts, url) {
       await db.prepare('UPDATE automations SET enabled = ?, template = ? WHERE key = ?').bind(body.enabled ? 1 : 0, t, idStr).run();
       return json({ ok: true });
     }
+  }
+
+  if (res === 'brain') {
+    if (m === 'GET') {
+      const rows = await db.prepare('SELECT id, role, content, actions, created_at FROM brain_messages ORDER BY id DESC LIMIT 40').all();
+      return json({ ok: true, messages: rows.results.reverse() });
+    }
+    if (m === 'POST') {
+      const qn = clip(body.question, 2000);
+      if (!qn) return json({ ok: false, error: 'Ask something first.' }, 400);
+      const focus = /^\d+$/.test(String(body.contact_id || '')) ? Number(body.contact_id) : null;
+      try { return json({ ok: true, ...(await ask(env, db, user, qn, focus)) }); }
+      catch (e) { console.log('brain error', e && e.message); return json({ ok: false, error: 'The assistant could not answer just now. Try again in a minute.' }, 502); }
+    }
+    if (m === 'DELETE') { await db.prepare('DELETE FROM brain_messages').run(); return json({ ok: true }); }
   }
 
   if (res === 'export' && m === 'GET') {
@@ -481,7 +526,7 @@ export async function handle(context) {
   if (path === '' || path === '/index.html') return text(APP_HTML, 'text/html; charset=utf-8');
   if (path === '/app.js') return text(APP_JS, 'text/javascript; charset=utf-8');
   if (isApi) {
-    try { return await api(req, db, user, path.slice(5).split('/'), url); }
+    try { return await api(req, db, user, path.slice(5).split('/'), url, env); }
     catch (e) { console.log('crm api error', e && e.message); return json({ ok: false, error: 'Something went wrong. Try again.' }, 500); }
   }
   return redirect('/crm/');
