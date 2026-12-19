@@ -91,9 +91,9 @@
       return r.json().catch(function () { return { ok: false, error: 'Something went wrong.' }; });
     }).then(function (j) { if (!j.ok) throw new Error(j.error || 'Something went wrong.'); return j; });
   }
-  function toast(msg, bad) {
+  function toast(msg, bad, ms) {
     var t = document.createElement('div'); t.className = 'toast' + (bad ? ' bad' : ''); t.textContent = msg;
-    document.body.appendChild(t); setTimeout(function () { t.remove(); }, 2600);
+    document.body.appendChild(t); setTimeout(function () { t.remove(); }, ms || 2600);
   }
   function fail(e) { toast(e && e.message ? e.message : 'Something went wrong.', true); }
   function formData(f) { var d = {}; [].forEach.call(f.elements, function (el) { if (!el.name) return; d[el.name] = el.type === 'checkbox' ? el.checked : el.value; }); return d; }
@@ -956,7 +956,7 @@
     var f = document.getElementById('twf'); if (!f) return;
     f.addEventListener('submit', function (e) {
       e.preventDefault(); var b = formData(f), btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking with Twilio...';
-      api('texting', { method: 'PUT', body: b }).then(function () { toast('Texting connected'); return settings(); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Connect texting'; fail(err); });
+      api('texting', { method: 'PUT', body: b }).then(function (r) { if (r && r.warn) toast('Texting connected. ' + r.warn, true, 15000); else toast('Texting connected'); return settings(); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Connect texting'; fail(err); });
     });
   }
 

@@ -332,16 +332,22 @@ async function api(req, db, user, parts, url, env, context) {
         await twilio(conf, `/IncomingPhoneNumbers/${n.sid}.json`, { SmsUrl: url.origin + '/crm/twilio/sms', SmsMethod: 'POST', VoiceUrl: url.origin + '/crm/twilio/voice', VoiceMethod: 'POST' });
       } catch (e) { return json({ ok: false, error: 'The keys work, but I could not point the number at the CRM: ' + e.message }, 400); }
       // Messaging Services can override the number's own text webhook; tell them to use the number's.
+      // Carriers only pass texts from a number that sits in the approved campaign's messaging service.
+      let warn = '';
       try {
         const auth = { Authorization: 'Basic ' + btoa(conf.sid + ':' + conf.token) };
         const sv = await fetch('https://messaging.twilio.com/v1/Services?PageSize=20', { headers: auth }).then((r) => r.json()).catch(() => ({}));
+        let inService = false, checked = false;
         for (const svc of (sv.services || [])) {
           await fetch(`https://messaging.twilio.com/v1/Services/${svc.sid}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ UseInboundWebhookOnNumber: 'true' }) }).catch(() => {});
+          const pn = await fetch(`https://messaging.twilio.com/v1/Services/${svc.sid}/PhoneNumbers?PageSize=50`, { headers: auth }).then((r) => r.json()).catch(() => null);
+          if (pn && Array.isArray(pn.phone_numbers)) { checked = true; if (pn.phone_numbers.some((x) => x.phone_number === from || x.sid === n.sid)) inService = true; }
         }
+        if (checked && !inService) warn = 'Your number is not in your Twilio messaging service yet, so carriers may block texts. In Twilio, open Messaging, then Services, pick your service, open Sender Pool and add this number.';
       } catch {}
       const sealed = await seal(db, env, conf.token);
       await db.batch([['tw_sid', conf.sid], ['tw_token', sealed], ['tw_from', from], ['tw_forward', fwd || '']].map(([k, v]) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v)));
-      return json({ ok: true });
+      return json({ ok: true, warn });
     }
     if (m === 'DELETE') {
       if (!isOwner) return deny();
