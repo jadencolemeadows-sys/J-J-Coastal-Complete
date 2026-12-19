@@ -150,14 +150,16 @@
   }
 
   function contacts(kind, status, q, trade) {
-    setTab(kind === 'customer' ? 'customers' : 'leads');
+    setTab(kind === 'customer' ? 'customers' : kind === 'lead' ? 'leads' : 'all');
     var qs = 'contacts?kind=' + kind + (status ? '&status=' + status : '') + (q ? '&q=' + encodeURIComponent(q) : '') + (trade ? '&service=' + encodeURIComponent(trade) : '');
     return Promise.all([api(qs), trades()]).then(function (r) { var d = r[0];
       var chips = kind === 'lead' ? '<div class="chips">' + [['', 'Open'], ['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost'], ['prospect', 'Prospects'], ['all', 'All']].map(function (s) {
         return '<a class="chip' + ((status || '') === s[0] ? ' on' : '') + '" href="#/leads' + (s[0] ? '/' + s[0] : '') + '">' + s[1] + '</a>';
       }).join('') + '</div>' : '';
-      view.innerHTML = '<div class="bar"><h1>' + (kind === 'lead' ? 'Leads' : 'Customers') + '</h1><a class="btn solid sm" href="#/new/' + kind + '">+ New ' + (kind === 'lead' ? 'lead' : 'customer') + '</a></div>' +
-        '<form class="search"><input type="search" name="q" placeholder="Search name, phone, email, address" value="' + esc(q || '') + '">' + tradeFilter(trade, kind === 'lead' ? '#/leads' + (status ? '/' + status : '') : '#/customers') + '</form>' + chips +
+      var tabs = '<div class="chips">' + [['lead', 'Leads', '#/leads'], ['customer', 'Customers', '#/customers'], ['', 'Everyone', '#/all']].map(function (x) { return '<a class="chip' + (kind === x[0] ? ' on' : '') + '" href="' + x[2] + '">' + x[1] + '</a>'; }).join('') + '</div>';
+      view.innerHTML = '<div class="bar"><h1>' + (kind === 'lead' ? 'Leads' : kind === 'customer' ? 'Customers' : 'Everyone') + '</h1><a class="btn solid sm" href="#/new/' + (kind || 'lead') + '">+ New ' + (kind === 'customer' ? 'customer' : 'lead') + '</a></div>' + tabs +
+        '<form class="search"><input type="search" name="q" placeholder="Search name, phone, email, address" value="' + esc(q || '') + '">' + tradeFilter(trade, kind === 'lead' ? '#/leads' + (status ? '/' + status : '') : kind === 'customer' ? '#/customers' : '#/all') + '</form>' + chips +
+        (kind === 'lead' && !status ? '<p class="muted small pad">Customers are under Customers. Cold emails and prospects show under Prospects or Everyone.</p>' : '') +
         '<p class="muted pad small">' + d.contacts.length + (d.contacts.length === 500 ? '+' : '') + ' shown</p>' +
         '<section class="card list">' + (d.contacts.map(contactRow).join('') || '<p class="muted">Nobody here yet.</p>') + '</section>';
       view.querySelector('.search').addEventListener('submit', function (e) {
@@ -188,7 +190,7 @@
   }
 
   function newContact(kind) {
-    setTab(kind === 'customer' ? 'customers' : 'leads');
+    setTab(kind === 'customer' ? 'customers' : kind === 'lead' ? 'leads' : 'all');
     return trades().then(function () {
     view.innerHTML = '<div class="bar"><h1>New ' + (kind === 'customer' ? 'customer' : 'lead') + '</h1></div>' + contactForm(null, kind);
     var f = document.getElementById('cform');
@@ -1005,6 +1007,7 @@
       case '': p = home(); break;
       case 'leads': p = contacts('lead', h[1] || '', '', trade); break;
       case 'customers': p = contacts('customer', '', '', trade); break;
+      case 'all': p = contacts('', 'all', '', trade); break;
       case 'contact': p = contact(h[1], h[2] === 'edit'); break;
       case 'new': p = h[1] ? newContact(h[1] === 'customer' ? 'customer' : 'lead') : newMenu(); break;
       case 'newjob': p = newJob(h[1]); break;

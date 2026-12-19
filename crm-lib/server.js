@@ -116,7 +116,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -322,6 +322,14 @@ async function api(req, db, user, parts, url, env) {
       try {
         await twilio(conf, `/IncomingPhoneNumbers/${n.sid}.json`, { SmsUrl: url.origin + '/crm/twilio/sms', SmsMethod: 'POST', VoiceUrl: url.origin + '/crm/twilio/voice', VoiceMethod: 'POST' });
       } catch (e) { return json({ ok: false, error: 'The keys work, but I could not point the number at the CRM: ' + e.message }, 400); }
+      // Messaging Services can override the number's own text webhook; tell them to use the number's.
+      try {
+        const auth = { Authorization: 'Basic ' + btoa(conf.sid + ':' + conf.token) };
+        const sv = await fetch('https://messaging.twilio.com/v1/Services?PageSize=20', { headers: auth }).then((r) => r.json()).catch(() => ({}));
+        for (const svc of (sv.services || [])) {
+          await fetch(`https://messaging.twilio.com/v1/Services/${svc.sid}`, { method: 'POST', headers: { ...auth, 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ UseInboundWebhookOnNumber: 'true' }) }).catch(() => {});
+        }
+      } catch {}
       const sealed = await seal(db, env, conf.token);
       await db.batch([['tw_sid', conf.sid], ['tw_token', sealed], ['tw_from', from], ['tw_forward', fwd || '']].map(([k, v]) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v)));
       return json({ ok: true });
