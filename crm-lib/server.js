@@ -98,6 +98,7 @@ const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf
 const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : mode === 'reset' ? 'Reset your password' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
 <div class="brand"><span>J&amp;J</span> CRM</div>
 ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the reset code you were given and your username, then pick a new password.</p>
+<p class="muted small">Owner? Type your username below, then tap <button type="button" class="linkbtn" id="sendcode">Text me a code</button> and it goes to your cell.</p><p id="sendmsg" class="muted small" hidden></p>
 <form id="authform" data-mode="reset" autocomplete="on">
 <label>Reset code<input name="code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>
 <label>Username<input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
@@ -199,6 +200,30 @@ async function handleReset(req, db) {
   ]);
   const token = await newSession(db, row.user_id);
   return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+}
+// Owner forgot the password: text a reset code to the owner's cell (the number calls forward to in Settings > Texting).
+// The answer is the same whatever the username, so nobody can learn who the owner is from it.
+async function handleResetText(req, db, env) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  if (await tooManyAttempts(db, ip)) return json({ ok: false, error: 'Too many tries. Wait 15 minutes, then try again.' }, 429);
+  const d = await req.json().catch(() => ({}));
+  const username = oneLine(d.username, 40);
+  const done = json({ ok: true, message: 'If that is the owner\'s username, a reset code is on its way to the owner\'s cell by text. It works for 15 minutes.' });
+  await noteFailure(db, ip); // counts toward the sign-in limit, so this cannot be used to flood texts
+  const u = username && await db.prepare('SELECT id FROM users WHERE username = ? AND id = (SELECT MIN(id) FROM users)').bind(username).first();
+  if (!u) return done;
+  const recent = await db.prepare("SELECT COUNT(*) AS n FROM reset_codes WHERE user_id = ? AND expires_at > datetime('now', '+10 minutes')").bind(u.id).first();
+  if (recent && recent.n) return done; // one code at a time
+  const conf = await twilioConf(db, env);
+  if (!conf || !conf.forward) return json({ ok: false, error: 'Texting is not set up, so a code cannot be sent. Sign in on a computer where you are still signed in, or ask for help.' }, 400);
+  const code = newResetCode();
+  await db.batch([
+    db.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(u.id),
+    db.prepare("INSERT INTO reset_codes (code_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+15 minutes'))").bind(await sha256(code.replace(/-/g, '')), u.id),
+  ]);
+  try { await twilio(conf, '/Messages.json', { To: conf.forward, From: conf.from, Body: 'Your J&J CRM reset code is ' + code + '. It works for 15 minutes. If you did not ask for it, ignore this text.' }); }
+  catch { return json({ ok: false, error: 'The text did not go out. Try again in a minute.' }, 502); }
+  return done;
 }
 function newResetCode() {
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', b = crypto.getRandomValues(new Uint8Array(12));
@@ -2340,6 +2365,7 @@ export async function handle(context) {
   if (path === '/api/login' && req.method === 'POST') return handleLogin(req, db);
   if (path === '/api/setup' && req.method === 'POST') return handleSetup(req, db);
   if (path === '/api/reset' && req.method === 'POST') return handleReset(req, db);
+  if (path === '/api/reset-text' && req.method === 'POST') return handleResetText(req, db, env);
 
   // Everything below needs a signed-in session.
   const user = await currentUser(req, db);
