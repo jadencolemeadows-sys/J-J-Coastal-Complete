@@ -1126,7 +1126,9 @@ section.alt + section.alt + section.alt + section.alt { background: var(--slate-
     padding: calc(var(--hh, 60px) + 12px) var(--gutter) calc(28px + env(safe-area-inset-bottom));
     overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
     animation: menuIn .18s ease-out;
+    flex-wrap: nowrap;
   }
+  header.site details.menu[open] nav.mainnav > * { flex-shrink: 0; }
   header.site details.menu[open] nav.mainnav a.l {
     padding: 15px 0; font-family: var(--serif); font-weight: 400; font-size: 26px; line-height: 1.2;
     color: #fff; border-bottom: 1px solid rgba(255,255,255,0.12);
