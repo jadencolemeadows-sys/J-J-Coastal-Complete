@@ -101,3 +101,9 @@ CREATE INDEX IF NOT EXISTS costs_job ON job_costs(job_id);
 -- ALTER TABLE invoices ADD COLUMN remind_count INTEGER NOT NULL DEFAULT 0;
 -- ALTER TABLE contacts ADD COLUMN review_asked_at TEXT;
 -- ALTER TABLE jobs ADD COLUMN checklist TEXT;  -- job checklist JSON [{t,d}] (Dec 19)
+
+-- Tasks, team location while clocked in, county scans (added Dec 19).
+CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, due_date TEXT, contact_id INTEGER, job_id INTEGER, done_at TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS user_locations (user_id INTEGER PRIMARY KEY, lat REAL NOT NULL, lng REAL NOT NULL, acc REAL, job_id INTEGER, at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, state TEXT, county TEXT, fips TEXT, what TEXT, goal TEXT, found INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+-- ALTER TABLE users ADD COLUMN loc_consent_at TEXT;

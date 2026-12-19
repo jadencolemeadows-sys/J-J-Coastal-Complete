@@ -130,9 +130,17 @@
   function home() {
     setTab('home');
     return api('dashboard?today=' + today()).then(function (d) {
-      if (d.tech) { view.innerHTML = '<div class="bar"><h1>My jobs</h1></div>' + section('Assigned to you', d.jobs.map(jobRow).join(''), 'No jobs assigned to you right now.'); return; }
+      if (d.tech) {
+        var asked = false; try { asked = localStorage.getItem('jjcrm_geo_asked') === '1'; } catch (e) {}
+        return Promise.all([api('tasks'), api('location')]).then(function (x) {
+          view.innerHTML = '<div class="bar"><h1>My jobs</h1></div>' + (!x[1].consent && !asked ? geoConsentCard() : '') + section('Assigned to you', d.jobs.map(jobRow).join(''), 'No jobs assigned to you right now.') + tasksCard(x[0].tasks.filter(function (t) { return !t.done_at; }));
+          hookTasks(home); hookGeoConsent(home);
+        });
+      }
       var follow = d.follow_contacts.map(contactRow).join('') + d.follow_jobs.map(jobRow).join('');
       view.innerHTML =
+        '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet or paste a list</span></a><a class="bigbtn alt" href="#/scan"><b>Scan a county</b><span>Find businesses on the map</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add a lead</b><span>One person or business</span></a></div>' +
+        tasksCard(d.tasks || []) +
         '<div class="stats">' +
         '<a class="stat" href="#/leads"><b>' + d.counts.open_leads + '</b><span>Open leads</span></a>' +
         '<a class="stat" href="#/jobs/quote"><b>' + money(d.money.quoted) + '</b><span>' + d.money.quotes + ' open quotes</span></a>' +
@@ -150,6 +158,7 @@
         section('Coming up', d.upcoming.map(jobRow).join(''), 'No jobs on the schedule yet.');
       [].forEach.call(view.querySelectorAll('[data-send]'), function (b) { b.addEventListener('click', function () { sendText(d.texts[+b.getAttribute('data-send')], function () { setTimeout(home, 800); }); }); });
       [].forEach.call(view.querySelectorAll('[data-skip]'), function (b) { b.addEventListener('click', function () { api('texts/' + b.getAttribute('data-skip'), { method: 'POST', body: { status: 'skipped' } }).then(home).catch(fail); }); });
+      hookTasks(home);
       [].forEach.call(view.querySelectorAll('[data-rv]'), function (b) { b.addEventListener('click', function () {
         api('settings').then(function (st) {
           if (!st.review_link) { toast('Add your Google review link in Settings first.', true); location.hash = '#/settings'; return; }
@@ -429,7 +438,7 @@
       [].forEach.call(view.querySelectorAll('[data-clrm]'), function (b) { b.addEventListener('click', function () { clist.splice(+b.getAttribute('data-clrm'), 1); saveCl(); }); });
       var clf = document.getElementById('clf'); if (clf) clf.addEventListener('submit', function (e) { e.preventDefault(); var t = clf.querySelector('[name=t]').value.trim(); if (!t) return; clist.push({ t: t, d: false }); saveCl('Added'); });
       var cls = document.getElementById('clstd'); if (cls) cls.addEventListener('click', function () { clist = CL_STD[clKind(j)].map(function (t) { return { t: t, d: false }; }); saveCl('Checklist added'); });
-      var ci = document.getElementById('clkin'); if (ci) ci.addEventListener('click', function () { api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'in' } }).then(function () { toast('Timer started'); return job(j.id); }).catch(fail); });
+      var ci = document.getElementById('clkin'); if (ci) ci.addEventListener('click', function () { api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'in' } }).then(function () { toast('Timer started'); syncGeo(); return job(j.id); }).catch(fail); });
       var co = document.getElementById('clkout'); if (co) co.addEventListener('click', function () { var nt = prompt('Anything to note about this visit? (optional)', ''); if (nt === null) return; api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'out', note: nt } }).then(function () { toast('Timer stopped'); return job(j.id); }).catch(fail); });
       var cf = document.getElementById('costf'); if (cf) cf.addEventListener('submit', function (e) { e.preventDefault(); api('jobs/' + j.id + '/costs', { method: 'POST', body: formData(cf) }).then(function () { toast('Cost added'); return job(j.id); }).catch(fail); });
       [].forEach.call(view.querySelectorAll('[data-rmcost]'), function (b) { b.addEventListener('click', function () { if (!confirm('Remove this cost?')) return; api('jobs/' + j.id + '/costs/' + b.getAttribute('data-rmcost'), { method: 'DELETE' }).then(function () { return job(j.id); }).catch(fail); }); });
@@ -497,6 +506,12 @@
       hookTextingSettings();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
+      api('location').then(function (L) {
+        var box = document.createElement('section'); box.className = 'card';
+        box.innerHTML = '<h2>Location sharing</h2><label class="check"><input type="checkbox" id="geosw"' + (L.consent ? ' checked' : '') + '> Share this phone\'s location with the office only while my job timer is running</label><p class="muted small">Off the clock nothing is shared. Turning this off removes your last location.</p>';
+        view.appendChild(box);
+        document.getElementById('geosw').addEventListener('change', function (e) { api('location/consent', { method: 'POST', body: { agree: e.target.checked } }).then(function () { toast(e.target.checked ? 'On while your timer runs' : 'Location sharing off'); syncGeo(); }).catch(fail); });
+      }).catch(function () {});
       var revf = document.getElementById('revf');
       if (revf) revf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(revf) }).then(function () { toast('Saved'); }).catch(fail); });
       var pw = document.getElementById('pw');
@@ -993,6 +1008,159 @@
     if (/mechanic|auto|car|truck|brake/.test(s)) return 'mobile mechanic';
     return 'handyman';
   }
+  // ---------- tasks, team map, banking, county scanner ----------
+  function tasksCard(list) {
+    return '<section class="card"><div class="bar"><h2>Open tasks</h2><span class="muted small">' + list.length + ' open</span></div>' +
+      '<form id="tkf" class="taskadd"><input name="title" maxlength="200" placeholder="Add a task, like Call Derek about the compressor" required><input name="due_date" type="date" aria-label="Due"><button class="btn solid sm" type="submit">Add</button></form>' +
+      (list.length ? '<div class="tasks">' + list.map(function (t) {
+        var late = t.due_date && t.due_date < today();
+        return '<label class="task"><input type="checkbox" data-tk="' + t.id + '"><span>' + esc(t.title) + (t.contact_name ? ' <a href="#/contact/' + t.contact_id + '" class="muted">· ' + esc(t.contact_name) + '</a>' : '') + '</span>' + (t.due_date ? '<em class="' + (late ? 'late' : '') + '">' + esc(t.due_date === today() ? 'Today' : nice(t.due_date)) + '</em>' : '') + '</label>';
+      }).join('') + '</div>' : '<p class="muted small">Nothing open. Add anything you need to remember.</p>') + '</section>';
+  }
+  function hookTasks(after) {
+    var f = document.getElementById('tkf');
+    if (f) f.addEventListener('submit', function (e) { e.preventDefault(); api('tasks', { method: 'POST', body: formData(f) }).then(function () { toast('Task added'); after(); }).catch(fail); });
+    [].forEach.call(view.querySelectorAll('[data-tk]'), function (b) { b.addEventListener('change', function () { api('tasks/' + b.getAttribute('data-tk'), { method: 'PUT', body: { done: b.checked } }).then(function () { toast('Done'); setTimeout(after, 300); }).catch(fail); }); });
+  }
+
+  function teamMap() {
+    setTab('map');
+    return api('team-map').then(function (d) {
+      var on = d.people.filter(function (p) { return p.clock_job; });
+      view.innerHTML = '<div class="bar"><h1>Team map</h1><button class="btn sm" id="tmref">Refresh</button></div>' +
+        '<p class="muted pad small">You see someone here only while their job timer is running and only if they agreed to share their location. When they stop the timer, their location is removed.</p>' +
+        '<section class="card"><h2>On the clock now</h2>' + (on.length ? on.map(function (p) {
+          var has = p.lat != null;
+          return '<div class="tmp"><div class="row"><div class="row-main"><b>' + esc(p.name) + '</b><span class="sub">' + esc('On ' + (p.job_title || 'a job') + ' since ' + when(p.started_at)) + (has ? esc(' · seen ' + when(p.at)) : esc(p.loc_consent_at ? ' · waiting for their phone to share location' : ' · has not agreed to share location')) + '</span></div><div class="row-side"><a class="btn sm" href="#/job/' + p.clock_job + '">Job</a>' + (has ? '<a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/dir/?api=1&destination=' + p.lat + ',' + p.lng + '">Directions</a>' : '') + '</div></div>' +
+            (has ? '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="' + esc(p.name) + ' location" src="https://www.google.com/maps?q=' + p.lat + ',' + p.lng + '&z=13&output=embed"></iframe>' : '') + '</div>';
+        }).join('') : '<p class="muted">Nobody is clocked in right now.</p>') + '</section>' +
+        '<section class="card list"><h2>Jobs today</h2>' + (d.jobs.map(function (j) { var loc = jobLoc(j); return '<div class="row"><div class="row-main"><a href="#/job/' + j.id + '"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b></a><span class="sub">' + esc([j.assigned_name, j.contact_name, loc].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + (loc ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(mapsDir(loc)) + '">Directions</a>' : '') + '</div></div>'; }).join('') || '<p class="muted">No jobs on the schedule today.</p>') + '</section>';
+      document.getElementById('tmref').addEventListener('click', function () { teamMap().catch(fail); });
+    });
+  }
+  var geoWatch = null, geoLast = 0;
+  function stopGeo() { if (geoWatch != null && navigator.geolocation) navigator.geolocation.clearWatch(geoWatch); geoWatch = null; }
+  function syncGeo() {
+    if (!navigator.geolocation) return;
+    api('location').then(function (d) {
+      if (!d.consent || !d.clocked_in) { stopGeo(); return; }
+      if (geoWatch != null) return;
+      geoWatch = navigator.geolocation.watchPosition(function (pos) {
+        var now = Date.now(); if (now - geoLast < 120000) return; geoLast = now;
+        api('location', { method: 'POST', body: { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy } }).then(function (r) { if (!r.tracking) stopGeo(); }).catch(function () {});
+      }, function () { stopGeo(); }, { enableHighAccuracy: false, maximumAge: 60000, timeout: 30000 });
+    }).catch(function () {});
+  }
+  function geoConsentCard() {
+    return '<section class="card" id="geocard"><h2>Share my location while I am on a job</h2><p class="small">If you agree, the CRM shares this phone\'s location with the office only while your job timer is running, so they can see who is closest and send help. It stops when you stop the timer. It never tracks you off the clock. You can turn it off any time in Settings.</p><div class="acts"><button class="btn solid sm" id="geoyes">I agree</button><button class="btn sm" id="geono">No thanks</button></div></section>';
+  }
+  function hookGeoConsent(after) {
+    var y = document.getElementById('geoyes'), n = document.getElementById('geono');
+    if (y) y.addEventListener('click', function () { api('location/consent', { method: 'POST', body: { agree: true } }).then(function () { toast('Location sharing on while your timer runs'); try { localStorage.setItem('jjcrm_geo_asked', '1'); } catch (e) {} syncGeo(); after(); }).catch(fail); });
+    if (n) n.addEventListener('click', function () { try { localStorage.setItem('jjcrm_geo_asked', '1'); } catch (e) {} var c = document.getElementById('geocard'); if (c) c.remove(); });
+  }
+
+  function bank() {
+    setTab('bank');
+    return api('bank').then(function (d) {
+      if (!d.connected) {
+        view.innerHTML = '<div class="bar"><h1>Banking</h1></div><section class="card"><h2>Connect Mercury (read only)</h2>' +
+          '<p>See your balances and deposits here, and mark invoices paid when the money lands. The CRM can only look. It can never move money.</p>' +
+          '<ol class="steps"><li>In Mercury, open <b>Settings</b>, then <b>API Tokens</b>.</li><li>Tap <b>Create token</b> and pick <b>Read Only</b>.</li><li>Copy the token and paste it below. Mercury shows it once.</li></ol>' +
+          '<form id="mercf" class="form"><input name="token" type="password" autocomplete="off" placeholder="Paste the read-only token" required><button class="btn solid" type="submit">Connect</button></form>' +
+          '<p class="muted small">The token is stored locked (encrypted) and is only used to read your accounts.</p></section>';
+        var mf = document.getElementById('mercf');
+        mf.addEventListener('submit', function (e) { e.preventDefault(); api('bank', { method: 'PUT', body: formData(mf) }).then(function () { toast('Mercury connected'); return bank(); }).catch(fail); });
+        return;
+      }
+      if (d.error) { view.innerHTML = '<div class="bar"><h1>Banking</h1></div><section class="card"><p>' + esc(d.error) + '</p><button class="btn" id="mercoff">Disconnect Mercury</button></section>'; document.getElementById('mercoff').addEventListener('click', function () { api('bank', { method: 'DELETE' }).then(bank).catch(fail); }); return; }
+      var matches = d.transactions.filter(function (x) { return x.matches.length && !x.matched; });
+      view.innerHTML = '<div class="bar"><h1>Banking</h1><button class="btn sm" id="bkref">Refresh</button></div>' +
+        '<div class="stats">' + d.accounts.map(function (a) { return '<div class="stat"><b>' + money(a.available != null ? a.available : a.current) + '</b><span>' + esc(a.name) + (a.last4 ? ' ··' + esc(a.last4) : '') + '</span></div>'; }).join('') +
+        '<div class="stat"><b>' + money(d.in_month) + '</b><span>In this month</span></div><div class="stat"><b>' + money(d.out_month) + '</b><span>Out this month</span></div></div>' +
+        (matches.length ? '<section class="card"><h2>Deposits that match an invoice</h2><p class="muted small">Same amount as an open invoice. Check it is the right customer, then mark it paid.</p>' + matches.map(function (x, i) {
+          return '<div class="row"><div class="row-main"><b>' + money(x.amount) + ' from ' + esc(x.who || 'unknown') + '</b><span class="sub">' + esc(nice(x.date) + ' · ' + x.account) + '</span>' +
+            '<select data-bkinv="' + i + '">' + opts(x.matches.map(function (v) { return [String(v.id), v.number + ' · ' + (v.contact_company || v.contact_name) + ' · ' + money(v.total)]; }), String(x.matches[0].id)) + '</select></div>' +
+            '<div class="row-side"><button class="btn solid sm" data-bkok="' + i + '">Mark paid</button></div></div>';
+        }).join('') + '</section>' : '') +
+        '<section class="card list"><h2>Recent activity</h2>' + (d.transactions.map(function (x) {
+          return '<div class="row"><div class="row-main"><b>' + esc(x.who || x.kind || 'Transaction') + '</b><span class="sub">' + esc([nice(x.date), x.account, x.status !== 'sent' ? x.status : '', x.matched ? 'Matched to an invoice' : ''].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt' + (x.amount > 0 ? ' pos' : '') + '">' + (x.amount > 0 ? '+' : '') + money(x.amount) + '</span></div></div>';
+        }).join('') || '<p class="muted">No recent activity.</p>') + '</section>' +
+        '<section class="card"><button class="btn wide" id="mercoff">Disconnect Mercury</button></section>';
+      document.getElementById('bkref').addEventListener('click', function () { bank().catch(fail); });
+      document.getElementById('mercoff').addEventListener('click', function () { if (!confirm('Disconnect Mercury from the CRM?')) return; api('bank', { method: 'DELETE' }).then(bank).catch(fail); });
+      [].forEach.call(view.querySelectorAll('[data-bkok]'), function (b) { b.addEventListener('click', function () {
+        var x = matches[+b.getAttribute('data-bkok')], inv = view.querySelector('[data-bkinv="' + b.getAttribute('data-bkok') + '"]').value;
+        if (!confirm('Mark this invoice paid with the ' + money(x.amount) + ' deposit from ' + (x.who || 'unknown') + '?')) return;
+        api('bank/match', { method: 'POST', body: { invoice_id: inv, txn_id: x.id, amount: x.amount, who: x.who, date: x.date } }).then(function () { toast('Marked paid'); return bank(); }).catch(fail);
+      }); });
+    });
+  }
+
+  var STATES = [['12', 'Florida'], ['01', 'Alabama'], ['13', 'Georgia'], ['45', 'South Carolina'], ['37', 'North Carolina'], ['47', 'Tennessee'], ['28', 'Mississippi'], ['22', 'Louisiana'], ['48', 'Texas'], ['30', 'Montana'], ['16', 'Idaho'], ['56', 'Wyoming']];
+  var SCAN_GOALS = [['calls', 'Call list'], ['emails', 'Intro emails'], ['mail', 'Mailers or drop-ins'], ['save', 'Just save them']];
+  function scanner(st) {
+    setTab('scan'); st = /^\d{2}$/.test(st || '') ? st : '12';
+    return Promise.all([api('geo/counties?state=' + st), api('scan')]).then(function (rr) {
+      var g = rr[0], info = rr[1], picked = null, cats = {}, goal = 'calls';
+      view.innerHTML = '<div class="bar"><h1>Market scanner</h1><select id="scst" aria-label="State">' + opts(STATES, st) + '</select></div>' +
+        '<p class="muted pad small">Tap a county. Jarvis asks what you are looking for, then pulls public business listings into a list you check before anything is added.</p>' +
+        '<section class="card scanmap"><svg viewBox="0 0 ' + g.width + ' ' + g.height + '" role="img" aria-label="County map">' + g.counties.map(function (c) { return '<path d="' + c.d + '" data-f="' + c.fips + '" data-n="' + esc(c.name) + '"><title>' + esc(c.name) + '</title></path>'; }).join('') + '</svg>' +
+        '<select id="sccounty" aria-label="Or pick a county">' + opts(g.counties.map(function (c) { return [c.fips, c.name + ' County']; }), '', 'Or pick a county from the list') + '</select></section>' +
+        '<section class="card" id="scask" hidden></section><section class="card" id="scres" hidden></section>' +
+        '<section class="card list"><h2>Past scans</h2>' + (info.scans.map(function (s) { return '<div class="row"><div class="row-main"><b>' + esc(s.county) + ': ' + esc(s.what) + '</b><span class="sub">' + esc(when(s.created_at) + ' · found ' + s.found + (s.added ? ' · added ' + s.added : '')) + '</span></div></div>'; }).join('') || '<p class="muted small">No scans yet.</p>') + '</section>';
+      var svg = view.querySelector('.scanmap svg'), ask = document.getElementById('scask'), resBox = document.getElementById('scres');
+      document.getElementById('scst').addEventListener('change', function (e) { location.hash = '#/scan/' + e.target.value; });
+      function pick(fips) {
+        var c = g.counties.filter(function (x) { return x.fips === fips; })[0]; if (!c) return;
+        picked = c;
+        [].forEach.call(svg.querySelectorAll('path'), function (p) { p.classList.toggle('on', p.getAttribute('data-f') === fips); });
+        document.getElementById('sccounty').value = fips;
+        ask.hidden = false; resBox.hidden = true;
+        ask.innerHTML = '<div class="jarvis-ask"><b class="nk">Jarvis</b><p>What are you looking for in <b>' + esc(c.name) + ' County</b>? Pick one or more.</p></div>' +
+          '<div class="chips">' + info.categories.map(function (k) { return '<button class="chip' + (cats[k.key] ? ' on' : '') + '" data-cat="' + k.key + '">' + esc(k.label) + '</button>'; }).join('') + '</div>' +
+          '<label>Or type a word in the business name<input id="scwords" maxlength="60" placeholder="For example: seafood, welding, marine"></label>' +
+          '<div class="jarvis-ask"><b class="nk">Jarvis</b><p>What is the plan for this list?</p></div><div class="chips">' + SCAN_GOALS.map(function (x) { return '<button class="chip' + (goal === x[0] ? ' on' : '') + '" data-goal="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
+          '<button class="btn solid wide" id="scgo">Scan ' + esc(c.name) + ' County</button>';
+        [].forEach.call(ask.querySelectorAll('[data-cat]'), function (b) { b.addEventListener('click', function () { var k = b.getAttribute('data-cat'); cats[k] = !cats[k]; b.classList.toggle('on', !!cats[k]); }); });
+        [].forEach.call(ask.querySelectorAll('[data-goal]'), function (b) { b.addEventListener('click', function () { goal = b.getAttribute('data-goal'); [].forEach.call(ask.querySelectorAll('[data-goal]'), function (x) { x.classList.toggle('on', x === b); }); }); });
+        document.getElementById('scgo').addEventListener('click', run);
+        ask.scrollIntoView({ behavior: 'smooth' });
+      }
+      function run() {
+        var list = Object.keys(cats).filter(function (k) { return cats[k]; }), words = document.getElementById('scwords').value.trim();
+        if (!list.length && words.length < 3) { toast('Pick what to look for, or type a word.', true); return; }
+        var btn = document.getElementById('scgo'); btn.disabled = true; btn.textContent = 'Scanning ' + picked.name + ' County...';
+        api('scan', { method: 'POST', body: { fips: picked.fips, categories: list, words: words, goal: goal } }).then(function (r) { btn.disabled = false; btn.textContent = 'Scan again'; show(r); }).catch(function (e) { btn.disabled = false; btn.textContent = 'Scan ' + picked.name + ' County'; fail(e); });
+      }
+      function show(r) {
+        resBox.hidden = false;
+        var IND = /factor|mill|plant|food|meat|seafood|brewer|distill/i;
+        resBox.innerHTML = '<div class="bar"><h2>' + r.results.length + ' found in ' + esc(r.county) + '</h2></div><p class="muted small">' + esc(r.what) + '. Ones with a phone or website are ticked. Check each before you reach out.</p>' +
+          (r.results.length ? '<div class="scanlist">' + r.results.map(function (x, i) {
+            return '<label class="srow"><input type="checkbox" data-sr="' + i + '"' + (x.phone || x.website ? ' checked' : '') + '><span><b>' + esc(x.name) + '</b><small>' + esc([x.category, x.address, x.phone, x.website].filter(Boolean).join(' · ')) + '</small></span></label>';
+          }).join('') + '</div><button class="btn solid wide" id="scadd">Add the ticked ones to Prospects</button>' : '<p class="muted">Nothing listed for that here. Try another category or a nearby county.</p>') +
+          '<p class="muted small">Business listings from OpenStreetMap contributors (ODbL). Public business info only. Texts only ever go to people who opted in, so use this list for calls, emails, mailers and drop-ins.</p>';
+        var add = document.getElementById('scadd');
+        if (add) add.addEventListener('click', function () {
+          var rows = [].filter.call(resBox.querySelectorAll('[data-sr]'), function (b) { return b.checked; }).map(function (b) {
+            var x = r.results[+b.getAttribute('data-sr')];
+            return { name: x.name, company: x.name, phone: x.phone, email: x.email, address: x.address, service: IND.test(x.category) ? 'Industrial / Millwright' : '', business: IND.test(x.category) ? 'J&J Industrial Worx' : 'J&J Coastal', details: [x.category, x.website ? 'Website: ' + x.website : '', 'Found by county scan (' + r.county + ')'].filter(Boolean).join('\n') };
+          });
+          if (!rows.length) { toast('Tick at least one.', true); return; }
+          add.disabled = true;
+          api('contacts/import', { method: 'POST', body: { rows: rows, status: 'prospect', source: 'County scan' } }).then(function (d) {
+            api('scan/' + r.scan_id + '/added', { method: 'POST', body: { added: d.added } }).catch(function () {});
+            var next = goal === 'calls' ? '<a class="btn solid" href="#/calls/prospects">Open the call list</a>' : goal === 'emails' ? '<a class="btn solid" href="#/brain">Ask Jarvis to write the intro email</a>' : '<a class="btn solid" href="#/leads/prospect">See the prospects</a>';
+            resBox.innerHTML = '<h2>Added ' + d.added + ' to Prospects</h2><p>' + (d.dupes ? d.dupes + ' were already in the CRM, so I skipped them. ' : '') + 'They are under Leads, then Prospects, and stay off the pipeline until they answer.</p><div class="acts">' + next + '<a class="btn" href="#/leads/prospect">See the prospects</a></div>';
+          }).catch(function (e) { add.disabled = false; fail(e); });
+        });
+      }
+      [].forEach.call(svg.querySelectorAll('path'), function (p) { p.addEventListener('click', function () { pick(p.getAttribute('data-f')); }); });
+      document.getElementById('sccounty').addEventListener('change', function (e) { if (e.target.value) pick(e.target.value); });
+    });
+  }
+
   // ---------- time, reports, reviews ----------
   function hrs(min) { min = Math.max(0, Math.round(min || 0)); var h = Math.floor(min / 60), m = min % 60; return (h ? h + 'h ' : '') + m + 'm'; }
   function timesheets(from) {
@@ -1287,8 +1455,10 @@
     var h = raw.split('/');
     var p;
     window.scrollTo(0, 0);
+    syncGeo();
     if (fab && fab.isConnected) fab.style.display = h[0] === 'brain' ? 'none' : '';
     if (ME.role === 'tech' && ['', 'job', 'jobs', 'invoices', 'invoice', 'settings', 'contact', 'time'].indexOf(h[0]) < 0) h = [''];
+    if (ME.role !== 'owner' && h[0] === 'bank') h = [''];
     switch (h[0]) {
       case '': p = home(); break;
       case 'leads': p = contacts('lead', h[1] || '', '', trade); break;
@@ -1310,6 +1480,9 @@
       case 'quotes': p = quotes(h[1]); break;
       case 'time': p = timesheets(h[1]); break;
       case 'reports': p = reports(); break;
+      case 'map': p = teamMap(); break;
+      case 'bank': p = bank(); break;
+      case 'scan': p = scanner(h[1]); break;
       case 'quote': p = quote(h[1]); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;

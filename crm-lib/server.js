@@ -83,7 +83,7 @@ export function bizFor(service) { return /industrial|millwright|welding|fabricat
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets'];
+const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
@@ -117,7 +117,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/map" data-tab="map">Team map</a><a href="#/bank" data-tab="bank">Banking</a><a href="#/scan" data-tab="scan">Market scanner</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -299,7 +299,8 @@ async function api(req, db, user, parts, url, env) {
     const rv = await db.prepare("SELECT c.id, c.name, c.company, c.phone, c.email, c.business, MAX(i.paid_at) AS paid_at FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.paid_at >= datetime('now','-21 days') AND c.review_asked_at IS NULL AND (?1 IS NULL OR c.business = ?1) GROUP BY c.id ORDER BY paid_at DESC LIMIT 10").bind(biz).all();
     const od = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM invoices WHERE status = 'sent' AND due_date < ?1 AND (?2 IS NULL OR business = ?2)").bind(today, biz).first();
     const dn = await db.prepare("SELECT COUNT(*) AS n FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND (?1 IS NULL OR j.business = ?1) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void')").bind(biz).first();
-    return json({ ok: true, today, reviews_due: rv.results, overdue: od, done_unbilled: dn.n, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+    const tk = await db.prepare("SELECT t.id, t.title, t.due_date, t.contact_id, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.done_at IS NULL ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id LIMIT 50").all();
+    return json({ ok: true, today, tasks: tk.results, reviews_due: rv.results, overdue: od, done_unbilled: dn.n, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
   }
 
   if (res === 'texting') {
@@ -500,6 +501,178 @@ async function api(req, db, user, parts, url, env) {
         if (inv.job_id) await db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND status IN ('draft','sent'))").bind(inv.job_id, inv.job_id).run();
         return json({ ok: true });
       }
+    }
+  }
+
+  if (res === 'tasks') {
+    const mine = isTech ? ' AND t.created_by = ' + Number(user.id) : '';
+    if (!id && m === 'GET') {
+      const rows = await db.prepare(`SELECT t.id, t.title, t.due_date, t.contact_id, t.job_id, t.done_at, t.created_at, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE (t.done_at IS NULL OR t.done_at >= datetime('now','-1 day'))${mine} ORDER BY t.done_at IS NOT NULL, CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id LIMIT 200`).all();
+      return json({ ok: true, tasks: rows.results });
+    }
+    if (!id && m === 'POST') {
+      const title = oneLine(body.title, 200);
+      if (!title) return json({ ok: false, error: 'Write the task first.' }, 400);
+      const cid = /^\d+$/.test(String(body.contact_id || '')) ? Number(body.contact_id) : null;
+      const r = await db.prepare('INSERT INTO tasks (title, due_date, contact_id, created_by) VALUES (?, ?, ?, ?)').bind(title, dateOrNull(body.due_date), cid, user.id).run();
+      return json({ ok: true, id: r.meta.last_row_id });
+    }
+    if (id) {
+      const t = await db.prepare('SELECT id, created_by FROM tasks WHERE id = ?').bind(id).first();
+      if (!t || (isTech && t.created_by !== user.id)) return json({ ok: false, error: 'Not found' }, 404);
+      if (m === 'PUT') {
+        const f = {};
+        if ('done' in body) f.done_at = body.done ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null;
+        if ('title' in body) { f.title = oneLine(body.title, 200); if (!f.title) return json({ ok: false, error: 'Write the task first.' }, 400); }
+        if ('due_date' in body) f.due_date = dateOrNull(body.due_date);
+        const keys = Object.keys(f);
+        if (keys.length) await db.prepare(`UPDATE tasks SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).bind(...keys.map((k) => f[k]), id).run();
+        return json({ ok: true });
+      }
+      if (m === 'DELETE') { await db.prepare('DELETE FROM tasks WHERE id = ?').bind(id).run(); return json({ ok: true }); }
+    }
+  }
+
+  if (res === 'location') {
+    if (idStr === 'consent' && m === 'POST') {
+      await db.prepare('UPDATE users SET loc_consent_at = ? WHERE id = ?').bind(body.agree ? new Date().toISOString().replace('T', ' ').slice(0, 19) : null, user.id).run();
+      if (!body.agree) await db.prepare('DELETE FROM user_locations WHERE user_id = ?').bind(user.id).run();
+      return json({ ok: true });
+    }
+    if (!idStr && m === 'GET') {
+      const u = await db.prepare('SELECT loc_consent_at FROM users WHERE id = ?').bind(user.id).first();
+      const open = await db.prepare('SELECT t.job_id, j.title FROM time_entries t JOIN jobs j ON j.id = t.job_id WHERE t.user_id = ? AND t.ended_at IS NULL').bind(user.id).first();
+      return json({ ok: true, consent: !!(u && u.loc_consent_at), clocked_in: open || null });
+    }
+    if (!idStr && m === 'POST') {
+      const lat = Number(body.lat), lng = Number(body.lng), acc = Number(body.acc) || null;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) return json({ ok: false, error: 'Bad request' }, 400);
+      const u = await db.prepare('SELECT loc_consent_at FROM users WHERE id = ?').bind(user.id).first();
+      const open = await db.prepare('SELECT job_id FROM time_entries WHERE user_id = ? AND ended_at IS NULL').bind(user.id).first();
+      if (!u || !u.loc_consent_at || !open) { await db.prepare('DELETE FROM user_locations WHERE user_id = ?').bind(user.id).run(); return json({ ok: true, tracking: false }); }
+      await db.prepare("INSERT INTO user_locations (user_id, lat, lng, acc, job_id, at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, acc = excluded.acc, job_id = excluded.job_id, at = excluded.at")
+        .bind(user.id, Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5, acc, open.job_id).run();
+      return json({ ok: true, tracking: true });
+    }
+  }
+  if (res === 'team-map' && m === 'GET') {
+    if (isTech) return deny();
+    const today = todayET();
+    const [people, jobs] = await db.batch([
+      db.prepare(`SELECT u.id, COALESCE(u.name, u.username) AS name, CASE WHEN u.id = (SELECT MIN(id) FROM users) THEN 'owner' ELSE u.role END AS role, u.loc_consent_at, l.lat, l.lng, l.acc, l.at, l.job_id, t.job_id AS clock_job, t.started_at, j.title AS job_title
+        FROM users u LEFT JOIN time_entries t ON t.user_id = u.id AND t.ended_at IS NULL LEFT JOIN user_locations l ON l.user_id = u.id AND t.id IS NOT NULL LEFT JOIN jobs j ON j.id = t.job_id ORDER BY u.id`),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for = ? AND j.status IN ('scheduled','in_progress','done') ORDER BY j.start_time`).bind(today),
+    ]);
+    return json({ ok: true, people: people.results, jobs: jobs.results });
+  }
+
+  if (res === 'bank') {
+    if (!isOwner) return json({ ok: false, error: 'Only the owner can see banking.' }, 403);
+    const row = await db.prepare("SELECT value FROM settings WHERE key = 'mercury_token'").first();
+    if (!idStr && m === 'PUT') {
+      const tok = oneLine(body.token, 300);
+      if (!tok) return json({ ok: false, error: 'Paste your Mercury read-only token.' }, 400);
+      const r = await mercury(tok, '/accounts');
+      if (!r.ok) return json({ ok: false, error: r.status === 401 || r.status === 403 ? 'Mercury did not accept that token. Make a new read-only token and paste it again.' : 'Mercury did not answer. Try again in a minute.' }, 400);
+      await db.prepare("INSERT INTO settings (key, value) VALUES ('mercury_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(await seal(db, env, tok)).run();
+      return json({ ok: true });
+    }
+    if (!idStr && m === 'DELETE') { await db.prepare("DELETE FROM settings WHERE key = 'mercury_token'").run(); return json({ ok: true }); }
+    if (!idStr && m === 'GET') {
+      if (!row) return json({ ok: true, connected: false });
+      let tok; try { tok = await unseal(db, env, row.value); } catch { return json({ ok: true, connected: false }); }
+      const a = await mercury(tok, '/accounts');
+      if (!a.ok) return json({ ok: true, connected: true, error: a.status === 401 || a.status === 403 ? 'Mercury stopped accepting the token. Paste a new read-only token in Settings.' : 'Mercury did not answer. Try again in a minute.' });
+      const accounts = (a.data.accounts || []).filter((x) => x.status !== 'deleted').map((x) => ({ id: x.id, name: x.nickname || x.name || 'Account', kind: x.kind || x.type || '', available: x.availableBalance, current: x.currentBalance, last4: String(x.accountNumber || '').slice(-4) }));
+      const txns = [];
+      for (const acc of accounts.slice(0, 4)) {
+        const t = await mercury(tok, `/account/${encodeURIComponent(acc.id)}/transactions?limit=40`);
+        if (t.ok) for (const x of t.data.transactions || []) txns.push({ id: x.id, account: acc.name, amount: x.amount, who: x.counterpartyName || x.bankDescription || '', status: x.status, kind: x.kind || '', date: (x.postedAt || x.createdAt || '').slice(0, 10), note: x.note || x.externalMemo || '' });
+      }
+      txns.sort((p, q) => (p.date < q.date ? 1 : -1));
+      const open = await db.prepare("SELECT i.id, i.number, i.total, i.due_date, c.name AS contact_name, c.company AS contact_company FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'sent'").all();
+      const done = await db.prepare("SELECT ext_id FROM payments WHERE ext_id LIKE 'mercury:%'").all();
+      const seen = new Set(done.results.map((x) => x.ext_id));
+      const list = txns.slice(0, 80).map((x) => {
+        const matches = x.amount > 0 && !seen.has('mercury:' + x.id) ? open.results.filter((v) => Math.abs(v.total - x.amount) < 0.01) : [];
+        return { ...x, matched: seen.has('mercury:' + x.id), matches };
+      });
+      const inMonth = txns.filter((x) => x.amount > 0 && x.date.slice(0, 7) === todayET().slice(0, 7) && x.status !== 'failed' && x.status !== 'cancelled').reduce((s, x) => s + x.amount, 0);
+      const outMonth = txns.filter((x) => x.amount < 0 && x.date.slice(0, 7) === todayET().slice(0, 7) && x.status !== 'failed' && x.status !== 'cancelled').reduce((s, x) => s - x.amount, 0);
+      return json({ ok: true, connected: true, accounts, transactions: list, in_month: cents(inMonth), out_month: cents(outMonth), open_invoices: open.results });
+    }
+    if (idStr === 'match' && m === 'POST') {
+      const inv = await db.prepare("SELECT id, number, contact_id, job_id, total FROM invoices WHERE id = ? AND status = 'sent'").bind(Number(body.invoice_id) || 0).first();
+      const tid = oneLine(body.txn_id, 80);
+      if (!inv || !tid) return json({ ok: false, error: 'Pick the invoice this deposit pays.' }, 400);
+      await db.batch([
+        db.prepare("INSERT OR IGNORE INTO payments (source, amount, sender, paid_on, memo, ext_id, contact_id, invoice_id, status) VALUES ('Mercury', ?, ?, ?, ?, ?, ?, ?, 'confirmed')").bind(cents(Number(body.amount) || inv.total), orNull(oneLine(body.who, 120)), dateOrNull(body.date), 'Matched in Banking', 'mercury:' + tid, inv.contact_id, inv.id),
+        db.prepare("UPDATE invoices SET status = 'paid', paid_method = 'ACH / bank', paid_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").bind(inv.id),
+        db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(inv.contact_id, inv.job_id, `Invoice ${inv.number} paid: Mercury deposit of ${money2(inv.total)}${body.who ? ' from ' + oneLine(body.who, 120) : ''} matched in Banking.`, user.name || user.username),
+      ]);
+      if (inv.job_id) await db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND status IN ('draft','sent'))").bind(inv.job_id, inv.job_id).run();
+      return json({ ok: true });
+    }
+  }
+
+  if (res === 'geo' && idStr === 'counties' && m === 'GET') {
+    if (isTech) return deny();
+    const st = /^\d{2}$/.test(url.searchParams.get('state') || '') ? url.searchParams.get('state') : '12';
+    const key = 'geo_svg_' + st;
+    const c = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
+    if (c) return text(c.value, 'application/json');
+    const topo = await usAtlas();
+    if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 502);
+    const out = JSON.stringify({ ok: true, state: st, ...countySvg(topo, st) });
+    await db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, out).run();
+    return text(out, 'application/json');
+  }
+  if (res === 'scan') {
+    if (isTech) return deny();
+    if (!idStr && m === 'GET') {
+      const rows = await db.prepare('SELECT id, state, county, what, goal, found, added, created_at FROM scans ORDER BY id DESC LIMIT 30').all();
+      return json({ ok: true, scans: rows.results, categories: Object.entries(SCAN_CATS).map(([k, v]) => ({ key: k, label: v.label })) });
+    }
+    if (!idStr && m === 'POST') {
+      const fips = /^\d{5}$/.test(String(body.fips || '')) ? String(body.fips) : null;
+      const cats = (Array.isArray(body.categories) ? body.categories : []).filter((k) => SCAN_CATS[k]).slice(0, 4);
+      const words = oneLine(body.words, 60).replace(/[^\w &'-]/g, '');
+      if (!fips || (!cats.length && words.length < 3)) return json({ ok: false, error: 'Pick a county and what to look for.' }, 400);
+      const topo = await usAtlas();
+      if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 502);
+      const county = countyRings(topo, fips);
+      if (!county) return json({ ok: false, error: 'That county was not found.' }, 404);
+      const [w, s, e, n] = county.bbox;
+      const bb = `(${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)})`;
+      const parts = [];
+      for (const k of cats) for (const q of SCAN_CATS[k].q) parts.push(`${q}["name"]${bb};`);
+      if (words.length >= 3) parts.push(`nwr["name"~"${words.replace(/["\\]/g, '')}",i]${bb};`);
+      const ql = `[out:json][timeout:50];(${parts.join('')});out center tags 600;`;
+      let data;
+      try {
+        const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'JJ-CRM/1.0 (small business CRM)' }, body: 'data=' + encodeURIComponent(ql) });
+        if (!r.ok) return json({ ok: false, error: r.status === 429 ? 'The map data service is busy. Wait a minute and try again.' : 'The map data service did not answer. Try again in a minute.' }, 502);
+        data = await r.json();
+      } catch { return json({ ok: false, error: 'The map data service did not answer. Try again in a minute.' }, 502); }
+      const seen = new Set(), results = [];
+      const catOf = (tags) => { for (const k of cats) if (SCAN_CATS[k].match(tags)) return SCAN_CATS[k].label; return words ? 'Name has "' + words + '"' : ''; };
+      for (const el of data.elements || []) {
+        const t = el.tags || {}, lat = el.lat ?? (el.center && el.center.lat), lon = el.lon ?? (el.center && el.center.lon);
+        if (!t.name || lat == null || !inRings(lon, lat, county.rings)) continue;
+        const addr = [[t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '), t['addr:city'], t['addr:postcode']].filter(Boolean).join(', ');
+        const k2 = (t.name + '|' + addr).toLowerCase();
+        if (seen.has(k2)) continue; seen.add(k2);
+        results.push({ name: oneLine(t.name, 120), address: oneLine(addr, 200), phone: oneLine(t.phone || t['contact:phone'] || '', 40), email: oneLine(t.email || t['contact:email'] || '', 120), website: oneLine(t.website || t['contact:website'] || '', 200), category: catOf(t), lat, lon });
+        if (results.length >= 400) break;
+      }
+      results.sort((a, b) => (b.phone ? 1 : 0) + (b.website ? 1 : 0) - (a.phone ? 1 : 0) - (a.website ? 1 : 0) || a.name.localeCompare(b.name));
+      const what = [...cats.map((k) => SCAN_CATS[k].label), words ? '"' + words + '"' : ''].filter(Boolean).join(', ');
+      const r = await db.prepare('INSERT INTO scans (state, county, fips, what, goal, found, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(fips.slice(0, 2), county.name, fips, what, orNull(oneLine(body.goal, 60)), results.length, user.id).run();
+      return json({ ok: true, scan_id: r.meta.last_row_id, county: county.name, what, results });
+    }
+    if (id && sub === 'added' && m === 'POST') {
+      await db.prepare('UPDATE scans SET added = ? WHERE id = ?').bind(Math.max(0, Math.round(Number(body.added) || 0)), id).run();
+      return json({ ok: true });
     }
   }
 
@@ -1063,6 +1236,7 @@ async function api(req, db, user, parts, url, env) {
       if (body.action === 'out') {
         if (!open || open.job_id !== id) return json({ ok: false, error: 'Your timer is not running on this job.' }, 400);
         await db.prepare("UPDATE time_entries SET ended_at = datetime('now'), minutes = MAX(1, CAST(ROUND((julianday('now') - julianday(started_at)) * 1440) AS INTEGER)), note = ? WHERE id = ?").bind(orNull(oneLine(body.note, 200)), open.id).run();
+        await db.prepare('DELETE FROM user_locations WHERE user_id = ?').bind(user.id).run();
         return json({ ok: true });
       }
       return json({ ok: false, error: 'Bad request' }, 400);
@@ -1633,6 +1807,70 @@ async function portalRequest(req, db, token) {
   ]);
   return portalPage(db, token, 'Thanks! Your request is in. Jaden will reach out soon.');
 }
+
+// ---------- banking (Mercury, read only), county maps and scanner ----------
+async function mercury(token, path) {
+  try {
+    const r = await fetch('https://api.mercury.com/api/v1' + path, { headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } });
+    if (!r.ok) return { ok: false, status: r.status };
+    return { ok: true, data: await r.json() };
+  } catch { return { ok: false, status: 0 }; }
+}
+// US county shapes: US Census data via the us-atlas package (public domain).
+async function usAtlas() {
+  try {
+    const r = await fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json', { cf: { cacheTtl: 604800, cacheEverything: true } });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+}
+function topoDecode(topo) {
+  const tr = topo.transform || { scale: [1, 1], translate: [0, 0] };
+  const arcs = topo.arcs.map((a) => { let x = 0, y = 0; return a.map((p) => { x += p[0]; y += p[1]; return [x * tr.scale[0] + tr.translate[0], y * tr.scale[1] + tr.translate[1]]; }); });
+  const arc = (i) => (i >= 0 ? arcs[i] : arcs[~i].slice().reverse());
+  const ring = (idx) => { const pts = []; idx.forEach((i, k) => { const a = arc(i); for (let j = k ? 1 : 0; j < a.length; j++) pts.push(a[j]); }); return pts; };
+  return (g) => (g.type === 'Polygon' ? [g.arcs] : g.type === 'MultiPolygon' ? g.arcs : []).map((poly) => poly.map(ring));
+}
+function countySvg(topo, st) {
+  const rings = topoDecode(topo);
+  const geos = topo.objects.counties.geometries.filter((g) => String(g.id).padStart(5, '0').slice(0, 2) === st);
+  const shapes = geos.map((g) => ({ fips: String(g.id).padStart(5, '0'), name: (g.properties && g.properties.name) || '', polys: rings(g) }));
+  let w = 180, e = -180, s = 90, n = -90;
+  for (const sh of shapes) for (const p of sh.polys) for (const r of p) for (const [x, y] of r) { if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y; }
+  const k = Math.cos(((s + n) / 2) * Math.PI / 180), W = 1000, sc = W / ((e - w) * k || 1), H = Math.round((n - s) * sc);
+  const px = (x, y) => [(x - w) * k * sc, (n - y) * sc];
+  const counties = shapes.map((sh) => {
+    let d = '', cx = 0, cy = 0, cnt = 0;
+    for (const p of sh.polys) for (const r of p) {
+      let last = null, seg = '';
+      for (const [x, y] of r) { const [X, Y] = px(x, y); if (last && Math.abs(X - last[0]) < 0.6 && Math.abs(Y - last[1]) < 0.6) continue; seg += (seg ? 'L' : 'M') + X.toFixed(1) + ',' + Y.toFixed(1); last = [X, Y]; cx += X; cy += Y; cnt++; }
+      d += seg + 'Z';
+    }
+    return { fips: sh.fips, name: sh.name, d, cx: Math.round(cx / (cnt || 1)), cy: Math.round(cy / (cnt || 1)) };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  return { width: W, height: H, counties };
+}
+function countyRings(topo, fips) {
+  const g = topo.objects.counties.geometries.find((x) => String(x.id).padStart(5, '0') === fips);
+  if (!g) return null;
+  const polys = topoDecode(topo)(g);
+  let w = 180, e = -180, s = 90, n = -90;
+  for (const p of polys) for (const r of p) for (const [x, y] of r) { if (x < w) w = x; if (x > e) e = x; if (y < s) s = y; if (y > n) n = y; }
+  return { name: ((g.properties && g.properties.name) || '') + ' County', rings: polys, bbox: [w, s, e, n] };
+}
+function inRing(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
+function inRings(x, y, polys) { return polys.some((p) => p.length && inRing(x, y, p[0]) && !p.slice(1).some((h) => inRing(x, y, h))); }
+const tagHas = (t, k, re) => t[k] != null && re.test(t[k]);
+const SCAN_CATS = {
+  auto: { label: 'Auto repair and body shops', q: ['nwr["shop"="car_repair"]', 'nwr["shop"="tyres"]', 'nwr["craft"="car_repair"]'], match: (t) => tagHas(t, 'shop', /car_repair|tyres/) || tagHas(t, 'craft', /car_repair/) },
+  fleet: { label: 'Truck, fleet and dealers', q: ['nwr["shop"="car"]', 'nwr["shop"="truck"]', 'nwr["office"="logistics"]', 'nwr["industrial"="logistics"]'], match: (t) => tagHas(t, 'shop', /^(car|truck)$/) || tagHas(t, 'office', /logistics/) || tagHas(t, 'industrial', /logistics/) },
+  marine: { label: 'Marinas and boat shops', q: ['nwr["leisure"="marina"]', 'nwr["shop"="boat"]', 'nwr["craft"="boatbuilder"]'], match: (t) => tagHas(t, 'leisure', /marina/) || tagHas(t, 'shop', /boat/) || tagHas(t, 'craft', /boatbuilder/) },
+  food: { label: 'Food plants, meat and seafood', q: ['nwr["man_made"="works"]["product"~"food|meat|seafood|fish|beverage|dairy|juice",i]', 'nwr["industrial"~"food|slaughterhouse|meat|fish",i]', 'nwr["craft"="butcher"]', 'nwr["shop"="butcher"]', 'nwr["shop"="seafood"]["wholesale"]'], match: (t) => tagHas(t, 'product', /food|meat|seafood|fish|beverage|dairy|juice/i) || tagHas(t, 'industrial', /food|slaughter|meat|fish/i) || tagHas(t, 'craft', /butcher/) || tagHas(t, 'shop', /butcher|seafood/) },
+  factory: { label: 'Factories, mills and plants', q: ['nwr["man_made"="works"]', 'nwr["industrial"]', 'nwr["landuse"="industrial"]'], match: (t) => tagHas(t, 'man_made', /works/) || t.industrial != null || tagHas(t, 'landuse', /industrial/) },
+  brewery: { label: 'Breweries and distilleries', q: ['nwr["craft"~"brewery|distillery|winery"]', 'nwr["industrial"="brewery"]'], match: (t) => tagHas(t, 'craft', /brewery|distillery|winery/) || tagHas(t, 'industrial', /brewery/) },
+  builders: { label: 'Builders and contractors', q: ['nwr["office"="construction_company"]', 'nwr["craft"~"builder|carpenter|electrician|plumber|hvac|roofer|hvac"]'], match: (t) => tagHas(t, 'office', /construction/) || tagHas(t, 'craft', /builder|carpenter|electrician|plumber|hvac|roofer/) },
+  property: { label: 'Property managers and rentals', q: ['nwr["office"~"property_management|estate_agent"]', 'nwr["tourism"~"guest_house|apartment|motel"]'], match: (t) => tagHas(t, 'office', /property|estate/) || tagHas(t, 'tourism', /guest_house|apartment|motel/) },
+  hospitality: { label: 'Hotels and restaurants', q: ['nwr["tourism"="hotel"]', 'nwr["amenity"="restaurant"]'], match: (t) => tagHas(t, 'tourism', /hotel/) || tagHas(t, 'amenity', /restaurant/) },
+};
 
 // ---------- router ----------
 export async function handle(context) {
