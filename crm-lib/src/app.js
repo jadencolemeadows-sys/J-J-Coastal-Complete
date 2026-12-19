@@ -26,7 +26,7 @@
     var dt = new Date(ts.replace(' ', 'T') + 'Z');
     return dt.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
-  function money(n) { return '$' + Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }); }
+  function money(n) { n = Number(n || 0); var c = n % 1 ? 2 : 0; return '$' + n.toLocaleString(undefined, { minimumFractionDigits: c, maximumFractionDigits: c }); }
   function tel(p) { return String(p || '').replace(/[^0-9+]/g, ''); }
 
   function api(path, opts) {
