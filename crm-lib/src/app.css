@@ -202,3 +202,5 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .sidenav .side-leads{position:sticky;bottom:0;margin-top:.4rem;background:#0b3d47;color:#fff;text-align:center;font-weight:700;box-shadow:0 -6px 12px #fff}
 .sidenav .side-leads.on,.sidenav .side-leads:hover{background:#0b3d47;color:#fff;opacity:.92}
 .leadbar{display:block;margin:1.2rem 0 .4rem;text-align:center;padding:1rem;border-radius:12px;background:#0b3d47;color:#fff;font-weight:700;font-size:1.05rem;text-decoration:none}
+.tblwrap{overflow-x:auto}.mtbl{width:100%;border-collapse:collapse;font-size:.88rem;min-width:620px}.mtbl th,.mtbl td{padding:.45rem .5rem;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}.mtbl th:first-child,.mtbl td:first-child{text-align:left}.mtbl thead th{color:var(--muted);font-weight:600;font-size:.8rem}.mtbl tfoot td{font-weight:700;border-bottom:0;border-top:2px solid var(--line)}.mtbl .neg{color:#b3261e}
+.stat small{display:block;font-size:.75rem;margin-top:.2rem}.stat small.up{color:#1e7a3c}.stat small.down{color:#b3261e}

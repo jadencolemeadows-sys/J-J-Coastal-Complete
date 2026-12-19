@@ -1398,6 +1398,72 @@
         }).join('') || '<p class="muted">No finished jobs yet.</p>') + '</section>';
     });
   }
+  // ---------- money: revenue, materials, gross and net by month ----------
+  var EXP_LBL = { fuel: 'Fuel', vehicle: 'Truck and vehicle', tools: 'Tools', insurance: 'Insurance', phone: 'Phone and internet', software: 'Software and apps', marketing: 'Marketing and ads', rent: 'Rent and storage', fees: 'Bank and card fees', other: 'Other' };
+  var COST_LBL = { materials: 'Materials', parts: 'Parts', labor: 'Helper labor', equipment: 'Equipment rental', other: 'Other job cost' };
+  function moneyPage(view0) {
+    if (ME.role === 'tech') { location.hash = '#/'; return; }
+    setTab('money');
+    var biz = view0 === 'coastal' ? 'J&J Coastal' : view0 === 'industrial' ? 'J&J Industrial Worx' : view0 === 'all' ? '' : curBiz();
+    var mon = today().slice(0, 7);
+    return Promise.all([api('money'), api('expenses?month=' + mon), api('jobs').catch(function () { return { jobs: [] }; }), ME.role === 'owner' ? api('bank').catch(function () { return { connected: false }; }) : Promise.resolve({ connected: false })]).then(function (r) {
+      var d = r[0], ex = r[1], jobsList = (r[2].jobs || []).filter(function (j) { return j.status !== 'lost'; }).sort(function (a, b) { return b.id - a.id; }).slice(0, 80), bank = r[3];
+      var inBiz = function (b) { return !biz || b === biz; };
+      var months = [], t = new Date(d.today.slice(0, 7) + '-15T12:00:00');
+      for (var i = 0; i < 12; i++) { var x = new Date(t.getFullYear(), t.getMonth() - i, 15); months.push(x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0')); }
+      var row = {};
+      months.forEach(function (m) { row[m] = { rev: 0, mat: 0, job: 0, over: 0, n: 0 }; });
+      d.revenue.forEach(function (x) { if (row[x.month] && inBiz(x.business)) { row[x.month].rev += x.rev || 0; row[x.month].n += x.n; } });
+      d.costs.forEach(function (x) { if (row[x.month] && inBiz(x.business)) { if (x.kind === 'materials' || x.kind === 'parts') row[x.month].mat += x.amt || 0; else row[x.month].job += x.amt || 0; } });
+      d.expenses.forEach(function (x) { if (row[x.month] && inBiz(x.business)) row[x.month].over += x.amt || 0; });
+      months.forEach(function (m) { var o = row[m]; o.gross = o.rev - o.mat - o.job; o.net = o.gross - o.over; });
+      var cur = row[months[0]], prev = row[months[1]];
+      var yr = d.today.slice(0, 4), ytd = { rev: 0, mat: 0, job: 0, over: 0, gross: 0, net: 0 };
+      months.forEach(function (m) { if (m.slice(0, 4) === yr) Object.keys(ytd).forEach(function (k) { ytd[k] += row[m][k]; }); });
+      var pct = function (a, b) { return b ? Math.round(a / b * 100) + '%' : '—'; };
+      var mname = function (m) { return new Date(m + '-15T12:00:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' }); };
+      var chip = function (key, lbl, on) { return '<a class="chip' + (on ? ' on' : '') + '" href="#/money/' + key + '">' + lbl + '</a>'; };
+      var cmp = function (a, b) { if (!b) return ''; var dlt = a - b; return '<small class="' + (dlt >= 0 ? 'up' : 'down') + '">' + (dlt >= 0 ? '+' : '−') + money(Math.abs(dlt)) + ' vs last month</small>'; };
+      var stat = function (v, lbl, extra) { return '<div class="stat"><b>' + money(v) + '</b><span>' + lbl + '</span>' + (extra || '') + '</div>'; };
+      var loggedExt = {}; ex.expenses.forEach(function (e) { if (e.ext_id) loggedExt[e.ext_id] = 1; });
+      var outs = bank.connected && bank.transactions ? bank.transactions.filter(function (x) { return x.amount < 0 && x.status !== 'failed' && x.status !== 'cancelled' && !loggedExt['mercury:' + x.id]; }).slice(0, 15) : [];
+      view.innerHTML = '<div class="bar"><h1>Money</h1><a class="btn solid sm" href="#logcost">+ Log a cost</a></div>' +
+        '<div class="chips">' + chip('all', 'Both businesses', !biz) + chip('coastal', 'J&amp;J Coastal', biz === 'J&J Coastal') + chip('industrial', 'J&amp;J Industrial Worx', biz === 'J&J Industrial Worx') + '</div>' +
+        '<h2 class="pad">' + esc(mname(months[0])) + ' so far</h2>' +
+        '<div class="stats">' + stat(cur.rev, 'Revenue (' + cur.n + ' paid invoices)', cmp(cur.rev, prev.rev)) + stat(cur.mat, 'Materials and parts') + stat(cur.gross, 'Gross profit · ' + pct(cur.gross, cur.rev), cmp(cur.gross, prev.gross)) + stat(cur.net, 'Net profit · ' + pct(cur.net, cur.rev), cmp(cur.net, prev.net)) + '</div>' +
+        '<p class="muted small pad">Revenue is paid invoices before sales tax. Gross profit is revenue minus job costs (materials, parts, helper labor, rentals). Net profit is gross profit minus business expenses like fuel and insurance.' + (biz ? ' Expenses marked as shared by both businesses only count under Both businesses.' : '') + '</p>' +
+        '<section class="card list"><h2>Month by month</h2><div class="tblwrap"><table class="mtbl"><thead><tr><th>Month</th><th>Revenue</th><th>Materials</th><th>Other job costs</th><th>Gross</th><th>Expenses</th><th>Net</th></tr></thead><tbody>' +
+          months.map(function (m) { var o = row[m]; return '<tr><td>' + esc(mname(m)) + '</td><td>' + money(o.rev) + '</td><td>' + money(o.mat) + '</td><td>' + money(o.job) + '</td><td>' + money(o.gross) + '</td><td>' + money(o.over) + '</td><td class="' + (o.net < 0 ? 'neg' : '') + '"><b>' + money(o.net) + '</b></td></tr>'; }).join('') +
+          '</tbody><tfoot><tr><td>' + yr + ' so far</td><td>' + money(ytd.rev) + '</td><td>' + money(ytd.mat) + '</td><td>' + money(ytd.job) + '</td><td>' + money(ytd.gross) + '</td><td>' + money(ytd.over) + '</td><td><b>' + money(ytd.net) + '</b></td></tr></tfoot></table></div>' +
+          (d.owed && d.owed.n ? '<p class="muted small">Not counted yet: ' + money(d.owed.owed) + ' on ' + d.owed.n + ' sent invoices that are not paid. <a href="#/invoices/sent">See them</a></p>' : '') + '</section>' +
+        '<section class="card" id="logcost"><h2>Log a cost</h2><div class="chips"><button class="chip on" data-lc="job">Materials for a job</button><button class="chip" data-lc="biz">Business expense</button></div>' +
+          '<form id="lcjob" class="form"><label>Job<select name="job" required><option value="">Pick the job</option>' + jobsList.map(function (j) { return '<option value="' + j.id + '">' + esc((j.contact_company || j.contact_name || '') + ' · ' + j.title) + '</option>'; }).join('') + '</select></label>' +
+          '<label>What kind<select name="kind">' + ['materials', 'parts', 'labor', 'equipment', 'other'].map(function (k) { return '<option value="' + k + '">' + COST_LBL[k] + '</option>'; }).join('') + '</select></label>' +
+          '<label>What was it<input name="description" maxlength="200" required placeholder="For example: 2x6 boards and screws, Home Depot"></label><label>Cost<input name="amount" inputmode="decimal" required placeholder="0.00"></label><button class="btn solid" type="submit">Add to the job</button></form>' +
+          '<form id="lcbiz" class="form" hidden><label>Date<input type="date" name="spent_on" value="' + today() + '"></label><label>Which business<select name="business"><option value="">Shared by both</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select></label>' +
+          '<label>Type<select name="category">' + d.categories.map(function (k) { return '<option value="' + k + '">' + esc(EXP_LBL[k] || k) + '</option>'; }).join('') + '</select></label>' +
+          '<label>Paid to<input name="vendor" maxlength="120" placeholder="For example: Shell, Progressive"></label><label>Cost<input name="amount" inputmode="decimal" required placeholder="0.00"></label><label>Note (optional)<input name="note" maxlength="300"></label><button class="btn solid" type="submit">Add expense</button></form></section>' +
+        (outs.length ? '<section class="card list"><h2>Money out of Mercury, not logged yet</h2><p class="muted small">Read from your Mercury account. Pick a type and tap Log to count it as a business expense. Tap Skip if it is personal or already logged on a job.</p>' + outs.map(function (x, i) {
+          return '<div class="row"><div class="row-main"><b>' + esc(x.who || 'Payment') + '</b><span class="sub">' + esc(nice(x.date) + ' · ' + x.account) + '</span></div><div class="row-side"><span class="amt">' + money(-x.amount) + '</span><select data-mcat="' + i + '">' + d.categories.map(function (k) { return '<option value="' + k + '">' + esc(EXP_LBL[k] || k) + '</option>'; }).join('') + '</select><button class="btn sm" data-mlog="' + i + '">Log</button><button class="btn sm" data-mskip="' + i + '">Skip</button></div></div>'; }).join('') + '</section>' :
+          (ME.role === 'owner' && !bank.connected ? '<section class="card"><p class="muted small">Connect Mercury in <a href="#/bank">Banking</a> and money going out of your account shows up here, ready to log as expenses.</p></section>' : '')) +
+        '<section class="card list"><h2>Costs logged in ' + esc(mname(ex.month)) + '</h2>' +
+          (ex.job_costs.map(function (c) { return '<a class="row" href="#/job/' + c.job_id + '"><div class="row-main"><b>' + esc(c.description) + '</b><span class="sub">' + esc([COST_LBL[c.kind] || c.kind, c.title, c.business].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + money(c.amount) + '</span></div></a>'; }).join('') +
+          ex.expenses.map(function (e) { return '<div class="row"><div class="row-main"><b>' + esc(e.vendor || EXP_LBL[e.category] || 'Expense') + '</b><span class="sub">' + esc([EXP_LBL[e.category] || e.category, nice(e.spent_on), e.business || 'Shared', e.note].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + money(e.amount) + '</span><button class="btn sm" data-exdel="' + e.id + '">Delete</button></div></div>'; }).join('') ||
+          '<p class="muted">Nothing logged this month yet.</p>') + '</section>';
+      var fj = document.getElementById('lcjob'), fb = document.getElementById('lcbiz');
+      [].forEach.call(view.querySelectorAll('[data-lc]'), function (b) { b.addEventListener('click', function () { var j = b.getAttribute('data-lc') === 'job'; fj.hidden = !j; fb.hidden = j; [].forEach.call(view.querySelectorAll('[data-lc]'), function (x) { x.classList.toggle('on', x === b); }); }); });
+      var jumpLink = view.querySelector('a[href="#logcost"]'); if (jumpLink) jumpLink.addEventListener('click', function (e) { e.preventDefault(); document.getElementById('logcost').scrollIntoView({ behavior: 'smooth' }); });
+      var again = function () { return moneyPage(view0); };
+      fj.addEventListener('submit', function (e) { e.preventDefault(); var f = new FormData(fj);
+        api('jobs/' + f.get('job') + '/costs', { method: 'POST', body: { kind: f.get('kind'), description: f.get('description'), amount: f.get('amount') } }).then(function () { toast('Added to the job'); again(); }).catch(fail); });
+      fb.addEventListener('submit', function (e) { e.preventDefault(); var f = new FormData(fb), o = {}; f.forEach(function (v, k) { o[k] = v; });
+        api('expenses', { method: 'POST', body: o }).then(function () { toast('Expense added'); again(); }).catch(fail); });
+      [].forEach.call(view.querySelectorAll('[data-exdel]'), function (b) { b.addEventListener('click', function () { if (!confirm('Delete this expense?')) return; api('expenses/' + b.getAttribute('data-exdel'), { method: 'DELETE' }).then(again).catch(fail); }); });
+      [].forEach.call(view.querySelectorAll('[data-mlog]'), function (b) { b.addEventListener('click', function () { var i = +b.getAttribute('data-mlog'), x = outs[i];
+        api('expenses', { method: 'POST', body: { spent_on: x.date, amount: -x.amount, vendor: x.who, category: view.querySelector('[data-mcat="' + i + '"]').value, business: biz || '', ext_id: 'mercury:' + x.id, note: 'From Mercury' } }).then(function () { toast('Logged'); again(); }).catch(fail); }); });
+      [].forEach.call(view.querySelectorAll('[data-mskip]'), function (b) { b.addEventListener('click', function () { b.closest('.row').remove(); }); });
+    });
+  }
   function askReview(c, via, link, after) {
     var first = String(c.name || '').split(' ')[0];
     var msg = 'Hi ' + first + ', thanks again for choosing J&J. If you were happy with the work, would you leave us a quick Google review? It really helps a small local business: ' + link + '\n\nThank you,\nJaden';
@@ -1677,6 +1743,7 @@
       case 'quotes': p = quotes(h[1]); break;
       case 'time': p = timesheets(h[1]); break;
       case 'reports': p = reports(); break;
+      case 'money': p = moneyPage(h[1]); break;
       case 'map': p = teamMap(); break;
       case 'bank': p = bank(); break;
       case 'scan': p = scanner(h[1]); break;

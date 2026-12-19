@@ -86,6 +86,7 @@ const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
 const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe', 'leadphoto'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
+const EXP_CATS = ['fuel', 'vehicle', 'tools', 'insurance', 'phone', 'software', 'marketing', 'rent', 'fees', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
 const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', 'paid', 'lost'];
@@ -118,7 +119,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/map" data-tab="map">Team map</a><a href="#/bank" data-tab="bank">Banking</a><a href="#/scan" data-tab="scan">Market scanner</a><a href="#/ads" data-tab="ads">Facebook ads</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" data-tab="addleads" class="side-leads">Add leads / Scrape data</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/money" data-tab="money">Money</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/map" data-tab="map">Team map</a><a href="#/bank" data-tab="bank">Banking</a><a href="#/scan" data-tab="scan">Market scanner</a><a href="#/ads" data-tab="ads">Facebook ads</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" data-tab="addleads" class="side-leads">Add leads / Scrape data</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -770,6 +771,40 @@ async function api(req, db, user, parts, url, env) {
       db.prepare("SELECT COALESCE(SUM(total),0) AS paid, COUNT(*) AS n, COALESCE(AVG(total),0) AS avg FROM invoices WHERE status = 'paid' AND substr(paid_at,1,4) = substr(?1,1,4) AND (?2 IS NULL OR business = ?2)").bind(today, biz),
     ]);
     return json({ ok: true, start, months: byMonth.results, businesses: byBiz.results, trades: byTrade.results, owed: owed.results[0], top_jobs: top.results, quotes: qs.results[0], year: ytd.results[0] });
+  }
+
+  if (res === 'money' && m === 'GET') {
+    if (isTech) return deny();
+    const today = todayET();
+    const start = addDays(today.slice(0, 7) + '-01', -335).slice(0, 7) + '-01';
+    const [rev, costs, exps, unbilled] = await db.batch([
+      db.prepare("SELECT substr(paid_at,1,7) AS month, business, SUM(subtotal) AS rev, SUM(tax) AS tax, COUNT(*) AS n FROM invoices WHERE status = 'paid' AND paid_at >= ? GROUP BY month, business").bind(start),
+      db.prepare("SELECT substr(c.created_at,1,7) AS month, j.business, c.kind, SUM(c.amount) AS amt FROM job_costs c JOIN jobs j ON j.id = c.job_id WHERE c.created_at >= ? GROUP BY month, j.business, c.kind").bind(start),
+      db.prepare("SELECT substr(spent_on,1,7) AS month, business, category, SUM(amount) AS amt FROM expenses WHERE spent_on >= ? GROUP BY month, business, category").bind(start),
+      db.prepare("SELECT COALESCE(SUM(total),0) AS owed, COUNT(*) AS n FROM invoices WHERE status = 'sent'"),
+    ]);
+    return json({ ok: true, start, today, revenue: rev.results, costs: costs.results, expenses: exps.results, owed: unbilled.results[0], businesses: BUSINESSES, categories: EXP_CATS });
+  }
+  if (res === 'expenses') {
+    if (isTech) return deny();
+    if (!id && m === 'GET') {
+      const mon = /^\d{4}-\d{2}$/.test(url.searchParams.get('month') || '') ? url.searchParams.get('month') : todayET().slice(0, 7);
+      const rows = await db.prepare('SELECT id, spent_on, business, category, amount, vendor, note, ext_id FROM expenses WHERE substr(spent_on,1,7) = ? ORDER BY spent_on DESC, id DESC').bind(mon).all();
+      const jc = await db.prepare("SELECT c.id, c.job_id, c.kind, c.description, c.amount, c.created_at, j.title, j.business FROM job_costs c JOIN jobs j ON j.id = c.job_id WHERE substr(c.created_at,1,7) = ? ORDER BY c.id DESC LIMIT 200").bind(mon).all();
+      return json({ ok: true, month: mon, expenses: rows.results, job_costs: jc.results });
+    }
+    if (!id && m === 'POST') {
+      const amt = parseFloat(String(body.amount ?? '').replace(/[$,\s]/g, ''));
+      const day = /^\d{4}-\d{2}-\d{2}$/.test(body.spent_on || '') ? body.spent_on : todayET();
+      if (!Number.isFinite(amt) || amt <= 0 || amt > 1e7) return json({ ok: false, error: 'Add what it cost.' }, 400);
+      const cat = EXP_CATS.includes(body.category) ? body.category : 'other';
+      const biz = BUSINESSES.includes(body.business) ? body.business : null;
+      const ext = body.ext_id ? oneLine(body.ext_id, 120) : null;
+      const r = await db.prepare('INSERT OR IGNORE INTO expenses (spent_on, business, category, amount, vendor, note, ext_id, created_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .bind(day, biz, cat, cents(amt), orNull(oneLine(body.vendor, 120)), orNull(oneLine(body.note, 300)), ext, user.id).run();
+      return json({ ok: true, added: r.meta.changes });
+    }
+    if (id && m === 'DELETE') { await db.prepare('DELETE FROM expenses WHERE id = ?').bind(id).run(); return json({ ok: true }); }
   }
 
   if (res === 'invoices' && idStr === 'batch' && m === 'POST') {

@@ -114,3 +114,7 @@ CREATE TABLE IF NOT EXISTS ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT N
 -- Photos people attach on the website request forms, shown on the lead.
 CREATE TABLE IF NOT EXISTS lead_photos (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, mime TEXT NOT NULL DEFAULT 'image/jpeg', data TEXT NOT NULL, caption TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS lead_photos_contact ON lead_photos(contact_id);
+
+-- Business costs that are not tied to one job (fuel, insurance, tools, phone...). business NULL = shared by both.
+CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY, spent_on TEXT NOT NULL, business TEXT, category TEXT NOT NULL DEFAULT 'other', amount REAL NOT NULL, vendor TEXT, note TEXT, ext_id TEXT UNIQUE, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS expenses_month ON expenses(spent_on);
