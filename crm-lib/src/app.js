@@ -229,6 +229,7 @@
       var acts = '';
       if (c.phone) acts += '<a class="btn solid" data-log="Called" href="tel:' + esc(tel(c.phone)) + '">Call</a><a class="btn" data-log="Texted" href="sms:' + esc(tel(c.phone)) + '">Text / iMessage</a>' +
         '<a class="btn" data-log="FaceTime call" href="facetime:' + esc(tel(c.phone)) + '">FaceTime</a><a class="btn" data-log="FaceTime audio call" href="facetime-audio:' + esc(tel(c.phone)) + '">FaceTime audio</a>';
+      if (c.phone) acts += '<a class="btn" href="#/texts/' + c.id + '">Business texts</a>';
       acts += '<a class="btn" target="_blank" rel="noopener" href="' + esc(gmailSearch(c)) + '">Past emails</a>';
       if (c.address) acts += '<a class="btn" target="_blank" rel="noopener" href="https://maps.google.com/?q=' + encodeURIComponent(c.address) + '">Map</a>';
       var statusChips = c.kind === 'lead' ? (c.status === 'outreach' || c.status === 'prospect' ? '<button class="btn solid wide" id="topipe">Move to pipeline</button>' : '') + '<div class="chips st">' + PIPE_ST.map(function (s) {
@@ -243,7 +244,8 @@
         (c.phone ? '<p>' + esc(c.phone) + '</p>' : '') + (c.email ? '<p>' + esc(c.email) + '</p>' : '') + (c.address ? '<p>' + esc(c.address) + '</p>' : '') +
         (c.details ? '<p class="details">' + esc(c.details) + '</p>' : '') +
         (acts ? '<div class="acts">' + acts + '</div>' : '') + statusChips +
-        (c.kind === 'lead' ? '<button class="btn wide" id="mkcust">Make them a customer</button>' : '') + '</section>' +
+        (c.kind === 'lead' ? '<button class="btn wide" id="mkcust">Make them a customer</button>' : '') +
+        (c.phone && !d.limited ? '<div class="optin"><label class="check"><input type="checkbox" id="optin"' + (c.sms_opt_in === 1 ? ' checked' : '') + (c.sms_opt_in === 0 ? ' disabled' : '') + '> Agreed to get texts, including offers</label><span class="muted small">' + (c.sms_opt_in === 0 ? 'Replied STOP' + (c.sms_opt_at ? ' on ' + esc(when(c.sms_opt_at)) : '') + '. Only they can turn texts back on, by texting START.' : c.sms_opt_in === 1 ? esc(c.sms_opt_source || '') + (c.sms_opt_at ? ', ' + esc(when(c.sms_opt_at)) : '') : 'Tick only when they said yes, in person, on a call or on the website form.') + '</span></div>' : '') + '</section>' +
         '<section class="card"><h2>Follow up</h2><div class="follow"><input type="date" id="fu" value="' + esc(c.follow_up) + '">' +
         '<button class="chip" data-fu="1">Tomorrow</button><button class="chip" data-fu="3">3 days</button><button class="chip" data-fu="7">1 week</button><button class="chip" data-fu="">Clear</button></div>' +
         (c.follow_up ? '<p>' + followTag(c.follow_up) + '</p>' : '<p class="muted small">No follow-up set.</p>') + '</section>' +
@@ -258,6 +260,12 @@
 
       function put(body, msg) { return api('contacts/' + c.id, { method: 'PUT', body: body }).then(function () { toast(msg || 'Saved'); return contact(c.id); }).catch(fail); }
       [].forEach.call(view.querySelectorAll('[data-st]'), function (b) { b.addEventListener('click', function () { put({ status: b.getAttribute('data-st') }); }); });
+      var oi = document.getElementById('optin');
+      if (oi) oi.addEventListener('change', function () {
+        var how = oi.checked ? prompt('How did they agree? For example: said yes on the phone, Dec 19.', 'Said yes in person') : 'Unticked by ' + (ME.name || 'staff');
+        if (how === null) { oi.checked = !oi.checked; return; }
+        put({ sms_opt_in: oi.checked ? 1 : null, sms_opt_source: how }, oi.checked ? 'Marked as agreed to texts' : 'Unmarked');
+      });
       var tp = document.getElementById('topipe'); if (tp) tp.addEventListener('click', function () { put({ status: 'contacted' }, 'On the pipeline'); });
       var mk = document.getElementById('mkcust'); if (mk) mk.addEventListener('click', function () { put({ kind: 'customer', status: 'won' }, 'Now a customer'); });
       document.getElementById('fu').addEventListener('change', function (e) { put({ follow_up: e.target.value }, 'Follow-up set'); });
@@ -409,24 +417,25 @@
   function settings() {
     setTab('settings');
     var tech = ME.role === 'tech', owner = ME.role === 'owner';
-    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings')]).then(function (r) {
-      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {};
+    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings'), textingSettings()]).then(function (r) {
+      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4];
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
-        (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
+        twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
           au.map(function (a) { return '<form class="auto form" data-key="' + esc(a.key) + '"><label class="check"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label><textarea name="template" rows="3" maxlength="600">' + esc(a.template) + '</textarea><button class="btn sm" type="submit">Save</button></form>'; }).join('') + '</section>') +
         (owner ? '<section class="card"><h2>Download your contacts</h2><p class="muted">A spreadsheet file of every lead and customer.</p><a class="btn wide" href="/crm/api/export">Download CSV</a></section>' : '') +
         '<section class="card"><h2>Change password</h2><form id="pw" class="form"><label>Current password<input type="password" name="current" required autocomplete="current-password"></label><label>New password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label><button class="btn solid wide" type="submit">Change password</button></form></section>' +
         (us ? '<section class="card"><h2>Your team</h2><p class="muted small">Owner sees everything, including money. Office can bill and keep records. Tech sees only the jobs assigned to them, can mark them started or done, add notes and start an invoice. Only the owner can add or remove people.</p>' + us.users.map(function (u, i) {
           return '<div class="row"><div class="row-main"><b>' + esc(u.name) + '</b><span class="sub">' + esc(u.username) + '</span></div><div class="row-side">' +
-            (owner && u.id !== us.me && i > 0 ? '<select class="rolesel" data-uid="' + u.id + '">' + opts(ROLE_L.map(function (x) { return [x[0], x[0][0].toUpperCase() + x[0].slice(1)]; }), u.role) + '</select><button class="btn sm danger" data-rm="' + u.id + '">Remove</button>' : '<span class="pill">' + esc(i === 0 ? 'Owner' : (u.role || 'tech').replace(/^./, function (c) { return c.toUpperCase(); })) + '</span>' + (u.id === us.me ? ' <span class="muted small">You</span>' : '')) + '</div></div>';
+            (owner && u.id !== us.me && i > 0 ? '<select class="rolesel" data-uid="' + u.id + '">' + opts(ROLE_L.map(function (x) { return [x[0], x[0][0].toUpperCase() + x[0].slice(1)]; }), u.role) + '</select><button class="btn sm" data-reset="' + u.id + '">Reset code</button><button class="btn sm danger" data-rm="' + u.id + '">Remove</button>' : '<span class="pill">' + esc(i === 0 ? 'Owner' : (u.role || 'tech').replace(/^./, function (c) { return c.toUpperCase(); })) + '</span>' + (u.id === us.me ? ' <span class="muted small">You</span>' : '')) + '</div></div>';
         }).join('') +
         (owner ? '<form id="adduser" class="form"><h3>Add a team member</h3><label>Name<input name="name" required maxlength="60"></label><label>Username<input name="username" required maxlength="40" autocapitalize="none" autocomplete="off"></label><label>Role<select name="role">' + opts(ROLE_L, 'tech') + '</select></label><label>Starting password for them (10 characters or more)<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><p class="muted small">Give them the password in person. They can change it in Settings.</p><button class="btn wide" type="submit">Add team member</button></form>' : '') + '</section>' : '');
       document.getElementById('out').addEventListener('click', function () { api('logout', { method: 'POST' }).then(function () { location.replace('/crm/login'); }).catch(fail); });
       [].forEach.call(view.querySelectorAll('form.auto'), function (f) {
         f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
       });
+      hookTextingSettings();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       var pw = document.getElementById('pw');
@@ -435,6 +444,9 @@
       if (adu) adu.addEventListener('submit', function (e) { e.preventDefault(); api('users', { method: 'POST', body: formData(adu) }).then(function () { toast('Added'); teamCache = null; return settings(); }).catch(fail); });
       [].forEach.call(view.querySelectorAll('.rolesel'), function (sel) {
         sel.addEventListener('change', function () { api('users/' + sel.getAttribute('data-uid'), { method: 'PUT', body: { role: sel.value } }).then(function () { toast('Role changed. They sign in again.'); teamCache = null; }).catch(fail); });
+      });
+      [].forEach.call(view.querySelectorAll('[data-reset]'), function (b) {
+        b.addEventListener('click', function () { api('users/' + b.getAttribute('data-reset') + '/reset', { method: 'POST' }).then(function (r) { prompt('Give them this reset code in person. It works once, for 24 hours, at the sign-in page under Forgot your password.', r.code); }).catch(fail); });
       });
       [].forEach.call(view.querySelectorAll('[data-rm]'), function (b) {
         b.addEventListener('click', function () { if (!confirm('Remove this person? They will be signed out.')) return; api('users/' + b.getAttribute('data-rm'), { method: 'DELETE' }).then(function () { teamCache = null; return settings(); }).catch(fail); });
@@ -640,6 +652,125 @@
       else toast('Pick a file or paste your list.', true);
     });
     return Promise.resolve();
+  }
+
+  // ---------- texts and campaigns ----------
+  function bubble(mg) {
+    var cls = mg.status === 'draft' ? 'draft' : mg.direction === 'in' ? 'in' : 'out';
+    var meta = mg.status === 'draft' ? (mg.channel === 'email' ? 'Email draft from Jarvis' : 'Draft from Jarvis, not sent') : esc(when(mg.created_at)) + (mg.direction === 'out' ? ' · ' + esc(mg.status || '') + (mg.error ? ' · ' + esc(mg.error) : '') : '');
+    return '<div class="bub ' + cls + '">' + (mg.subject ? '<b>' + esc(mg.subject) + '</b><br>' : '') + '<p>' + esc(mg.body) + '</p><span class="bmeta">' + meta + '</span>' +
+      (mg.status === 'draft' ? '<div class="acts"><button class="btn solid sm" data-dsend="' + mg.id + '">' + (mg.channel === 'email' ? 'Open in Gmail' : 'Send') + '</button><button class="btn sm" data-dedit="' + mg.id + '">Edit</button><button class="btn sm" data-ddel="' + mg.id + '">Dismiss</button></div>' : '') + '</div>';
+  }
+  function texts() {
+    setTab('texts');
+    return api('inbox').then(function (d) {
+      view.innerHTML = '<div class="bar"><h1>Texts</h1><a class="btn sm" href="#/campaigns">Campaigns</a></div>' +
+        (d.texting ? '' : '<section class="card"><p><b>Texting is not connected yet.</b> Once your Twilio number is set up, paste its details in Settings, and texts to and from that number show up here.</p><a class="btn" href="#/settings">Open Settings</a></section>') +
+        '<section class="card list">' + (d.threads.map(function (t) {
+          return '<a class="row" href="#/texts/' + t.contact_id + '"><div class="row-main"><b>' + esc(t.name) + (t.unread ? ' <span class="tag due">' + t.unread + ' new</span>' : '') + '</b><span class="sub clip">' + (t.direction === 'in' ? '' : 'You: ') + esc(t.body) + '</span></div><div class="row-side">' + bizTag(t.business) +
+            (t.drafts ? '<span class="tag later">Reply ready</span>' : '') + (t.sms_opt_in === 0 ? '<span class="pill">Stopped texts</span>' : '') + '<span class="sub">' + esc(when(t.created_at)) + '</span></div></a>';
+        }).join('') || '<p class="muted">No texts yet.</p>') + '</section>';
+    });
+  }
+  function thread(cid) {
+    setTab('texts');
+    return api('messages?contact_id=' + cid).then(function (d) {
+      var c = d.contact, blocked = c.sms_opt_in === 0, cold = (c.status === 'outreach' || c.status === 'prospect') && !d.messages.some(function (m) { return m.direction === 'in'; }) && c.sms_opt_in !== 1;
+      view.innerHTML = '<div class="bar"><h1><a href="#/contact/' + c.id + '">' + esc(c.name) + '</a></h1><span class="muted">' + esc(c.phone || '') + '</span></div>' +
+        '<section class="card chat" id="chat">' + (d.messages.map(bubble).join('') || '<p class="muted">No texts with ' + esc(c.name) + ' yet.</p>') + '</section>' +
+        (blocked ? '<section class="card"><p>' + esc(c.name) + ' replied STOP, so texts to them are blocked. They can text START to opt back in.</p></section>' :
+          '<form class="card brainform" id="tform"><textarea name="body" rows="2" maxlength="1500" placeholder="Text ' + esc(c.name) + '..." required></textarea><button class="btn solid" type="submit"' + (d.texting ? '' : ' disabled') + '>Send</button>' +
+          (cold ? '<p class="muted small">This is a cold contact who has not texted you or agreed to texts. Email them first.</p>' : '') + (d.texting ? '' : '<p class="muted small">Texting connects once your Twilio details are in Settings.</p>') + '</form>') +
+        '<div class="acts pad">' + (c.phone ? '<a class="btn" href="tel:' + esc(tel(c.phone)) + '">Call from my phone</a>' : '') + (d.texting && c.phone ? '<button class="btn" id="bizcall">Call from the business line</button>' : '') + '<button class="btn" id="askj">Ask Jarvis for a reply</button></div>';
+      var chat = document.getElementById('chat'); chat.scrollTop = chat.scrollHeight;
+      var tf = document.getElementById('tform');
+      if (tf) tf.addEventListener('submit', function (e) {
+        e.preventDefault(); var b = tf.querySelector('textarea').value.trim(); if (!b) return;
+        if (cold && !confirm(c.name + ' has not agreed to texts. Send anyway?')) return;
+        api('messages', { method: 'POST', body: { contact_id: c.id, body: b } }).then(function () { toast('Sent'); return thread(c.id); }).catch(fail);
+      });
+      [].forEach.call(view.querySelectorAll('[data-dsend]'), function (b) {
+        b.addEventListener('click', function () {
+          var bubEl = b.closest('.bub'), ta = bubEl.querySelector('textarea'), body = ta ? ta.value : null;
+          b.disabled = true;
+          api('messages/' + b.getAttribute('data-dsend') + '/send', { method: 'POST', body: body ? { body: body } : {} }).then(function (r) {
+            if (r.email !== undefined) window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(r.email || '') + '&su=' + encodeURIComponent(r.subject) + '&body=' + encodeURIComponent(r.body), '_blank', 'noopener');
+            toast(r.email !== undefined ? 'Opened in Gmail' : 'Sent'); return thread(c.id);
+          }).catch(function (e) { b.disabled = false; fail(e); });
+        });
+      });
+      [].forEach.call(view.querySelectorAll('[data-dedit]'), function (b) {
+        b.addEventListener('click', function () { var p = b.closest('.bub').querySelector('p'); p.outerHTML = '<textarea rows="4" maxlength="1500">' + esc(p.textContent) + '</textarea>'; b.remove(); });
+      });
+      [].forEach.call(view.querySelectorAll('[data-ddel]'), function (b) {
+        b.addEventListener('click', function () { api('messages/' + b.getAttribute('data-ddel'), { method: 'DELETE' }).then(function () { return thread(c.id); }).catch(fail); });
+      });
+      var bc = document.getElementById('bizcall');
+      if (bc) bc.addEventListener('click', function () { bc.disabled = true; api('calls', { method: 'POST', body: { contact_id: c.id } }).then(function () { toast('Your phone rings first. Answer it and the call connects to ' + c.name + '.'); }).catch(function (e) { bc.disabled = false; fail(e); }); });
+      document.getElementById('askj').addEventListener('click', function () { location.hash = '#/brain?c=' + c.id; });
+    });
+  }
+  function campaigns() {
+    setTab('texts');
+    return Promise.all([api('campaigns'), trades()]).then(function (r) {
+      var d = r[0];
+      view.innerHTML = '<div class="bar"><h1>Text campaigns</h1><a class="btn sm" href="#/texts">Texts</a></div>' +
+        '<section class="card"><p><b>' + d.optin.yes + '</b> people have agreed to texts. <b>' + d.optin.stopped + '</b> asked to stop. Campaigns only go to people who agreed, and every message ends with how to opt out.</p></section>' +
+        '<form class="card form" id="cform"><h2>New campaign</h2><label>Name (only you see it)<input name="name" required maxlength="80" placeholder="Spring boat tune-ups"></label>' +
+        '<label>Message<textarea name="body" required rows="4" maxlength="600" placeholder="Hi {first_name}, it\'s Jaden with J&J. Spring boat tune-ups are booking now. Text back to get on the schedule."></textarea></label>' +
+        '<p class="muted small">{first_name} fills in their first name. "Reply STOP to opt out." is added at the end if you leave it off.</p>' +
+        '<div class="two"><label>Business<select name="business"><option value="">Both</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select></label><label>Who<select name="kind"><option value="">Leads and customers</option><option value="customer">Customers</option><option value="lead">Leads</option></select></label></div>' +
+        '<label>Trade (optional)<select name="trade">' + opts((tradeCache || TRADES).map(function (t) { return [t, t]; }), '', 'Any trade') + '</select></label>' +
+        '<button class="btn solid wide" type="submit">Save and see who gets it</button></form>' +
+        '<section class="card list"><h2>Past campaigns</h2>' + (d.campaigns.map(function (cp) {
+          return '<a class="row" href="#/campaign/' + cp.id + '"><div class="row-main"><b>' + esc(cp.name) + '</b><span class="sub clip">' + esc(cp.body) + '</span></div><div class="row-side"><span class="pill">' + esc(cp.status === 'done' ? 'Sent' : cp.status === 'sending' ? 'Sending' : 'Draft') + '</span><span class="sub">' + cp.sent + ' sent</span></div></a>';
+        }).join('') || '<p class="muted">None yet.</p>') + '</section>';
+      var f = document.getElementById('cform');
+      f.addEventListener('submit', function (e) { e.preventDefault(); api('campaigns', { method: 'POST', body: formData(f) }).then(function (x) { location.hash = '#/campaign/' + x.id; }).catch(fail); });
+    });
+  }
+  function campaign(id) {
+    setTab('texts');
+    return api('campaigns/' + id).then(function (d) {
+      var cp = d.campaign, n = d.remaining, owner = ME.role === 'owner';
+      var cost = (n * 0.013).toFixed(2);
+      view.innerHTML = '<div class="bar"><h1>' + esc(cp.name) + '</h1><a class="btn sm" href="#/campaigns">All campaigns</a></div>' +
+        '<section class="card"><h2>Message</h2><p class="details">' + esc(cp.body) + (/\bstop\b/i.test(cp.body) ? '' : ' Reply STOP to opt out.') + '</p><p class="muted small">' + cp.sent + ' sent so far' + (cp.skipped ? ', ' + cp.skipped + ' skipped' : '') + '.</p></section>' +
+        '<section class="card"><h2>' + n + ' people left to get it</h2>' + (d.preview.map(function (p) { return '<div class="row"><div class="row-main"><b>' + esc(p.name) + '</b><span class="sub">' + esc(p.phone) + '</span></div></div>'; }).join('') || '<p class="muted">Nobody left. Only people who agreed to texts are included.</p>') +
+        (n > d.preview.length ? '<p class="muted small">And ' + (n - d.preview.length) + ' more.</p>' : '') +
+        (n && owner ? '<button class="btn solid wide" id="csend"' + (d.texting ? '' : ' disabled') + '>Send to ' + n + ' people (about $' + cost + ')</button>' + (d.texting ? '' : '<p class="muted small">Connect texting in Settings first.</p>') : '') +
+        (n && !owner ? '<p class="muted small">Only Jaden can send campaigns.</p>' : '') + '<p class="muted small" id="cprog"></p></section>' +
+        (cp.status === 'draft' ? '<section class="card"><button class="btn danger wide" id="cdel">Delete this campaign</button></section>' : '');
+      var cs = document.getElementById('csend');
+      if (cs) cs.addEventListener('click', function () {
+        if (!confirm('Send "' + cp.name + '" to ' + n + ' people now? This costs about $' + cost + ' in Twilio fees and cannot be taken back.')) return;
+        cs.disabled = true; var prog = document.getElementById('cprog'), total = 0;
+        (function step() {
+          api('campaigns/' + cp.id + '/send', { method: 'POST' }).then(function (r) {
+            total += r.sent; prog.textContent = total + ' sent' + (r.remaining ? ', ' + r.remaining + ' to go...' : '. Done.');
+            if (r.remaining && r.sent + r.skipped > 0) step(); else { toast('Campaign sent'); setTimeout(function () { campaign(cp.id); }, 800); }
+          }).catch(function (e) { cs.disabled = false; fail(e); });
+        })();
+      });
+      var cd = document.getElementById('cdel'); if (cd) cd.addEventListener('click', function () { if (!confirm('Delete this campaign?')) return; api('campaigns/' + cp.id, { method: 'DELETE' }).then(function () { location.hash = '#/campaigns'; }).catch(fail); });
+    });
+  }
+  function textingSettings() {
+    if (ME.role === 'tech') return Promise.resolve('');
+    return api('texting').then(function (t) {
+      return '<section class="card"><h2>Texting and calls (Twilio)</h2>' + (t.configured ? '<p>Connected. Business number <b>' + esc(t.from) + '</b>' + (t.forward ? ', calls ring ' + esc(t.forward) : '') + '.</p>' : '<p class="muted small">Paste these from your Twilio account. The Auth Token is stored locked and is never shown again.</p>') +
+        (ME.role === 'owner' ? '<form id="twf" class="form"><label>Account SID<input name="sid" maxlength="40" autocomplete="off" placeholder="' + (t.sid_end ? 'Saved, ends in ' + esc(t.sid_end) : 'AC...') + '"></label>' +
+          '<label>Auth Token<input name="token" type="password" maxlength="64" autocomplete="off" placeholder="' + (t.configured ? 'Saved. Leave empty to keep it.' : '') + '"></label>' +
+          '<div class="two"><label>Your Twilio number<input name="from" inputmode="tel" maxlength="20" value="' + esc(t.from) + '" placeholder="727-555-0100"></label><label>Forward calls to (your cell)<input name="forward" inputmode="tel" maxlength="20" value="' + esc(t.forward) + '"></label></div>' +
+          '<button class="btn solid wide" type="submit">' + (t.configured ? 'Save changes' : 'Connect texting') + '</button></form>' : '') + '</section>';
+    }).catch(function () { return ''; });
+  }
+  function hookTextingSettings() {
+    var f = document.getElementById('twf'); if (!f) return;
+    f.addEventListener('submit', function (e) {
+      e.preventDefault(); var b = formData(f), btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking with Twilio...';
+      api('texting', { method: 'PUT', body: b }).then(function () { toast('Texting connected'); return settings(); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Connect texting'; fail(err); });
+    });
   }
 
   var teamCache = null;
@@ -871,6 +1002,9 @@
       case 'emails': p = emails(h[1]); break;
       case 'pipeline': p = pipeline(); break;
       case 'invoices': p = invoices(h[1]); break;
+      case 'texts': p = h[1] ? thread(h[1]) : texts(); break;
+      case 'campaigns': p = campaigns(); break;
+      case 'campaign': p = campaign(h[1]); break;
       case 'invoice': p = invoice(h[1]); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;

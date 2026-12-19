@@ -173,3 +173,9 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .form .iline input{margin:0}
 .act.done{opacity:.85}
 .rolesel{font-size:.85rem;padding:.25rem .35rem;min-height:0}
+/* texts */
+.bub{max-width:85%;padding:.55rem .75rem;border-radius:12px;white-space:pre-wrap;margin:.15rem 0}
+.bub p{margin:0}.bub .bmeta{display:block;font-size:.72rem;opacity:.75;margin-top:.2rem}
+.bub.in{align-self:flex-start;background:#f1f4f6}.bub.out{align-self:flex-end;background:var(--teal);color:#fff}
+.bub.draft{align-self:flex-end;background:#fff8e1;border:1px dashed var(--amber)}.bub.draft textarea{width:100%;min-width:14rem}
+.optin{margin-top:.8rem;display:flex;flex-direction:column;gap:.2rem}

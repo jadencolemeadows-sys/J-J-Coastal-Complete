@@ -7,6 +7,7 @@ import { todayET } from './leads.js';
 import { ensureAutomations, queueText, queueDayBefore } from './texts.js';
 import { IMPORT_BLOB } from './import-intro.js';
 import { ask } from './brain.js';
+import { KNOWLEDGE } from './knowledge.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -91,9 +92,15 @@ const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', '
 const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">';
 const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#ffffff"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
 
-const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
+const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : mode === 'reset' ? 'Reset your password' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
 <div class="brand"><span>J&amp;J</span> CRM</div>
-${mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the setup code you were given, then pick your username and password.</p>
+${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the reset code you were given and your username, then pick a new password.</p>
+<form id="authform" data-mode="reset" autocomplete="on">
+<label>Reset code<input name="code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>
+<label>Username<input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+<label>New password (10 characters or more)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>
+<button type="submit" class="btn solid wide">Save and sign in</button></form>
+<p class="muted small"><a href="/crm/login">Back to sign in</a></p>` : mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the setup code you were given, then pick your username and password.</p>
 <form id="authform" data-mode="setup" autocomplete="on">
 <label>Setup code<input name="code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>
 <label>Your name<input name="name" required maxlength="60" autocomplete="name"></label>
@@ -105,10 +112,11 @@ ${mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the set
 <label>Username<input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
 <label>Password<input name="password" type="password" required autocomplete="current-password"></label>
 <button type="submit" class="btn solid wide">Sign in</button></form>
+<p class="muted small"><a href="/crm/reset">Forgot your password? Use a reset code</a></p>
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -169,8 +177,34 @@ async function handleSetup(req, db) {
   return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
 }
 
+// One-time reset codes: made by the owner for a team member in Settings, or for the owner by Claude on request.
+// Only a hash of the code is kept. A reset signs the person out everywhere.
+async function handleReset(req, db) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'unknown';
+  if (await tooManyAttempts(db, ip)) return json({ ok: false, error: 'Too many tries. Wait 15 minutes, then try again.' }, 429);
+  const d = await req.json().catch(() => ({}));
+  const code = oneLine(d.code, 40).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const username = oneLine(d.username, 40), password = String(d.password || '');
+  const row = code && await db.prepare("SELECT r.code_hash, r.user_id FROM reset_codes r JOIN users u ON u.id = r.user_id WHERE r.code_hash = ? AND r.expires_at > datetime('now') AND u.username = ?").bind(await sha256(code), username).first();
+  if (!row) { await noteFailure(db, ip); return json({ ok: false, error: 'That reset code and username do not match, or the code has expired.' }, 401); }
+  if (password.length < 10 || password.length > 200) return json({ ok: false, error: 'Use a password of 10 characters or more.' }, 400);
+  const { salt, hash } = await hashPassword(password);
+  await db.batch([
+    db.prepare('UPDATE users SET pass_hash = ?, salt = ? WHERE id = ?').bind(hash, salt, row.user_id),
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').bind(row.user_id),
+    db.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(row.user_id),
+  ]);
+  const token = await newSession(db, row.user_id);
+  return json({ ok: true }, 200, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+}
+function newResetCode() {
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', b = crypto.getRandomValues(new Uint8Array(12));
+  const c = [...b].map((x) => A[x % A.length]).join('');
+  return c.slice(0, 4) + '-' + c.slice(4, 8) + '-' + c.slice(8);
+}
+
 // ---------- data API (signed in only) ----------
-const CONTACT_COLS = 'id, kind, status, won_at, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at';
+const CONTACT_COLS = 'id, kind, status, won_at, sms_opt_in, sms_opt_at, sms_opt_source, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at';
 const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.assigned_to, (SELECT name FROM users WHERE id = j.assigned_to) AS assigned_name, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
 
 function contactFields(d, partial) {
@@ -261,6 +295,156 @@ async function api(req, db, user, parts, url, env) {
     ]);
     const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
     return json({ ok: true, today, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+  }
+
+  if (res === 'texting') {
+    if (isTech) return deny();
+    if (m === 'GET') {
+      const rows = await db.prepare("SELECT key, value FROM settings WHERE key IN ('tw_sid','tw_from','tw_forward','tw_token')").all();
+      const s = {}; rows.results.forEach((r) => { s[r.key] = r.value; });
+      return json({ ok: true, configured: !!(s.tw_sid && s.tw_token && s.tw_from), sid_end: s.tw_sid ? s.tw_sid.slice(-4) : '', from: s.tw_from || '', forward: s.tw_forward || '' });
+    }
+    if (m === 'PUT') {
+      if (!isOwner) return json({ ok: false, error: 'Only the owner can change the texting setup.' }, 403);
+      const sid = oneLine(body.sid, 64), token = oneLine(body.token, 128), from = e164(body.from), fwd = body.forward ? e164(body.forward) : null;
+      if (body.forward && !fwd) return json({ ok: false, error: 'The forward-to number does not look right.' }, 400);
+      if (!from) return json({ ok: false, error: 'Add your Twilio phone number.' }, 400);
+      const cur = await twilioConf(db, env);
+      const conf = { sid: sid || (cur && cur.sid), token: token || (cur && cur.token), from, forward: fwd };
+      if (!/^AC[0-9a-fA-F]{32}$/.test(conf.sid || '')) return json({ ok: false, error: 'The Account SID starts with AC and is 34 characters.' }, 400);
+      if (!/^[0-9a-fA-F]{32}$/.test(conf.token || '')) return json({ ok: false, error: 'The Auth Token is 32 letters and numbers.' }, 400);
+      // Check the keys and the number, then point the number's texts and calls at the CRM.
+      let nums;
+      try { nums = await twilio(conf, '/IncomingPhoneNumbers.json', { PhoneNumber: from }, 'GET'); }
+      catch (e) { return json({ ok: false, error: 'Twilio did not accept those keys. Check the Account SID and Auth Token.' }, 400); }
+      const n = nums.incoming_phone_numbers && nums.incoming_phone_numbers[0];
+      if (!n) return json({ ok: false, error: 'That number is not in this Twilio account.' }, 400);
+      try {
+        await twilio(conf, `/IncomingPhoneNumbers/${n.sid}.json`, { SmsUrl: url.origin + '/crm/twilio/sms', SmsMethod: 'POST', VoiceUrl: url.origin + '/crm/twilio/voice', VoiceMethod: 'POST' });
+      } catch (e) { return json({ ok: false, error: 'The keys work, but I could not point the number at the CRM: ' + e.message }, 400); }
+      const sealed = await seal(db, env, conf.token);
+      await db.batch([['tw_sid', conf.sid], ['tw_token', sealed], ['tw_from', from], ['tw_forward', fwd || '']].map(([k, v]) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v)));
+      return json({ ok: true });
+    }
+    if (m === 'DELETE') {
+      if (!isOwner) return deny();
+      await db.prepare("DELETE FROM settings WHERE key IN ('tw_sid','tw_token','tw_from','tw_forward')").run();
+      return json({ ok: true });
+    }
+  }
+
+  if (res === 'inbox' && m === 'GET') {
+    if (isTech) return deny();
+    const biz = bizParam(url);
+    const rows = await db.prepare(`SELECT ${MSG_COLS}, c.name, c.company, c.phone, c.business, c.sms_opt_in,
+        (SELECT COUNT(*) FROM messages u WHERE u.contact_id = m.contact_id AND u.direction = 'in' AND u.read_at IS NULL) AS unread,
+        (SELECT COUNT(*) FROM messages d WHERE d.contact_id = m.contact_id AND d.status = 'draft') AS drafts
+      FROM messages m JOIN contacts c ON c.id = m.contact_id
+      WHERE m.id IN (SELECT MAX(id) FROM messages GROUP BY contact_id) AND (?1 IS NULL OR c.business = ?1)
+      ORDER BY m.id DESC LIMIT 200`).bind(biz).all();
+    return json({ ok: true, threads: rows.results, texting: !!(await twilioConf(db, env)) });
+  }
+
+  if (res === 'messages') {
+    if (isTech) return deny();
+    if (!id && m === 'GET') {
+      const cid = /^\d+$/.test(url.searchParams.get('contact_id') || '') ? Number(url.searchParams.get('contact_id')) : null;
+      if (!cid) return json({ ok: false, error: 'Bad request' }, 400);
+      const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(cid).first();
+      if (!c) return json({ ok: false, error: 'Not found' }, 404);
+      const rows = await db.prepare(`SELECT ${MSG_COLS} FROM messages m WHERE m.contact_id = ? ORDER BY m.id LIMIT 500`).bind(cid).all();
+      await db.prepare("UPDATE messages SET read_at = datetime('now') WHERE contact_id = ? AND direction = 'in' AND read_at IS NULL").bind(cid).run();
+      return json({ ok: true, contact: c, messages: rows.results, texting: !!(await twilioConf(db, env)) });
+    }
+    if (!id && m === 'POST') {
+      const cid = Number(body.contact_id) || 0;
+      const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(cid).first();
+      try { await sendSms(db, env, url.origin, user, c, body.body); } catch (e) { return json({ ok: false, error: e.message }, 400); }
+      return json({ ok: true });
+    }
+    if (id) {
+      const msg = await db.prepare('SELECT * FROM messages WHERE id = ?').bind(id).first();
+      if (!msg) return json({ ok: false, error: 'Not found' }, 404);
+      if (sub === 'send' && m === 'POST' && msg.status === 'draft') {
+        const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(msg.contact_id).first();
+        const text = clip(body.body || msg.body, msg.channel === 'email' ? 8000 : 1500);
+        if (msg.channel === 'email') {
+          await db.batch([
+            db.prepare("UPDATE messages SET status = 'sent', body = ?, author = ? WHERE id = ?").bind(text, user.name || user.username, id),
+            db.prepare("INSERT INTO notes (contact_id, body, author, kind) VALUES (?, ?, ?, 'email_draft')").bind(msg.contact_id, 'Subject: ' + (msg.subject || '') + '\n\n' + text, user.name || user.username),
+          ]);
+          return json({ ok: true, email: c && c.email, subject: msg.subject || '', body: text });
+        }
+        try { await sendSms(db, env, url.origin, user, c, text); } catch (e) { return json({ ok: false, error: e.message }, 400); }
+        await db.prepare('DELETE FROM messages WHERE id = ?').bind(id).run();
+        return json({ ok: true });
+      }
+      if (!sub && m === 'DELETE' && msg.status === 'draft') { await db.prepare('DELETE FROM messages WHERE id = ?').bind(id).run(); return json({ ok: true }); }
+    }
+  }
+
+  if (res === 'calls' && m === 'POST') {
+    if (isTech) return deny();
+    const conf = await twilioConf(db, env);
+    if (!conf || !conf.forward) return json({ ok: false, error: 'Add your Twilio number and your cell in Settings to call from the business number.' }, 400);
+    const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(Number(body.contact_id) || 0).first();
+    if (!c || !e164(c.phone)) return json({ ok: false, error: 'There is no US phone number on this record.' }, 400);
+    try { await twilio(conf, '/Calls.json', { To: conf.forward, From: conf.from, Url: url.origin + '/crm/twilio/bridge?to=' + encodeURIComponent(e164(c.phone)) }); }
+    catch (e) { return json({ ok: false, error: e.message }, 400); }
+    await db.prepare("INSERT INTO notes (contact_id, body, author, kind) VALUES (?, ?, ?, 'call_out')").bind(c.id, 'Called ' + c.phone + ' from the business number.', user.name || user.username).run();
+    return json({ ok: true });
+  }
+
+  if (res === 'campaigns') {
+    if (isTech) return deny();
+    const audience = (f) => {
+      const where = ["sms_opt_in = 1", "phone IS NOT NULL", "phone <> ''"], args = [];
+      if (BUSINESSES.includes(f.business)) { where.push('business = ?'); args.push(f.business); }
+      if (f.kind === 'lead' || f.kind === 'customer') { where.push('kind = ?'); args.push(f.kind); }
+      if (f.trade) { where.push('service = ?'); args.push(oneLine(f.trade, 60)); }
+      return { where: where.join(' AND '), args };
+    };
+    if (!id && m === 'GET') {
+      const rows = await db.prepare('SELECT id, name, body, filters, status, total, sent, skipped, created_at FROM campaigns ORDER BY id DESC LIMIT 100').all();
+      const optin = await db.prepare("SELECT COUNT(CASE WHEN sms_opt_in = 1 THEN 1 END) AS yes, COUNT(CASE WHEN sms_opt_in = 0 THEN 1 END) AS stopped FROM contacts").first();
+      return json({ ok: true, campaigns: rows.results, optin });
+    }
+    if (!id && m === 'POST') {
+      const name = oneLine(body.name, 80), text = clip(body.body, 600);
+      if (!name || !text) return json({ ok: false, error: 'Give the campaign a name and a message.' }, 400);
+      const f = { business: body.business || '', kind: body.kind || '', trade: oneLine(body.trade, 60) };
+      const a = audience(f);
+      const n = await db.prepare(`SELECT COUNT(*) AS n FROM contacts WHERE ${a.where}`).bind(...a.args).first();
+      const r = await db.prepare("INSERT INTO campaigns (name, body, filters, status, total, created_by) VALUES (?, ?, ?, 'draft', ?, ?)").bind(name, text, JSON.stringify(f), n.n, user.id).run();
+      return json({ ok: true, id: r.meta.last_row_id });
+    }
+    if (id) {
+      const cp = await db.prepare('SELECT * FROM campaigns WHERE id = ?').bind(id).first();
+      if (!cp) return json({ ok: false, error: 'Not found' }, 404);
+      const f = JSON.parse(cp.filters || '{}'), a = audience(f);
+      const left = `SELECT ${CONTACT_COLS} FROM contacts WHERE ${a.where} AND id NOT IN (SELECT contact_id FROM messages WHERE campaign_id = ?)`;
+      if (!sub && m === 'GET') {
+        const [list, n] = await db.batch([db.prepare(left + ' ORDER BY name LIMIT 30').bind(...a.args, id), db.prepare(`SELECT COUNT(*) AS n FROM (${left})`).bind(...a.args, id)]);
+        return json({ ok: true, campaign: cp, remaining: n.results[0].n, preview: list.results.map((c) => ({ id: c.id, name: c.name, phone: c.phone })), texting: !!(await twilioConf(db, env)) });
+      }
+      if (sub === 'send' && m === 'POST') {
+        if (!isOwner) return json({ ok: false, error: 'Only the owner can send a campaign.' }, 403);
+        if (cp.status === 'done') return json({ ok: true, sent: 0, remaining: 0 });
+        const batch = await db.prepare(left + ' ORDER BY id LIMIT 30').bind(...a.args, id).all();
+        let sent = 0, skipped = 0;
+        for (const c of batch.results) {
+          const first = String(c.name || '').split(' ')[0];
+          let text = cp.body.replace(/\{first_name\}/g, first || 'there');
+          if (!/\bstop\b/i.test(text)) text += ' Reply STOP to opt out.';
+          try { await sendSms(db, env, url.origin, user, c, text, id); sent++; }
+          catch (e) { skipped++; await db.prepare("INSERT INTO messages (contact_id, channel, direction, status, body, campaign_id, error, author) VALUES (?, 'sms', 'out', 'skipped', ?, ?, ?, ?)").bind(c.id, text, id, oneLine(e.message, 200), user.name || user.username).run(); }
+        }
+        const n = await db.prepare(`SELECT COUNT(*) AS n FROM (${left})`).bind(...a.args, id).first();
+        await db.prepare("UPDATE campaigns SET sent = sent + ?, skipped = skipped + ?, status = ? WHERE id = ?").bind(sent, skipped, n.n ? 'sending' : 'done', id).run();
+        return json({ ok: true, sent, skipped, remaining: n.n });
+      }
+      if (!sub && m === 'DELETE' && cp.status === 'draft') { await db.prepare('DELETE FROM campaigns WHERE id = ?').bind(id).run(); return json({ ok: true }); }
+    }
   }
 
   if (res === 'settings') {
@@ -534,6 +718,13 @@ async function api(req, db, user, parts, url, env) {
       const f = contactFields(body, true);
       if ('name' in f && !f.name) return json({ ok: false, error: 'Add a name.' }, 400);
       if (f.status === 'won' && !('kind' in f)) f.kind = 'customer';
+      if ('sms_opt_in' in body) {
+        const was = await db.prepare('SELECT sms_opt_in FROM contacts WHERE id = ?').bind(id).first();
+        if (was && was.sms_opt_in === 0) return json({ ok: false, error: 'They replied STOP. Only they can turn texts back on, by texting START.' }, 400);
+        f.sms_opt_in = body.sms_opt_in === true || body.sms_opt_in === 1 || body.sms_opt_in === '1' ? 1 : body.sms_opt_in === false || body.sms_opt_in === 0 || body.sms_opt_in === '0' ? 0 : null;
+        f.sms_opt_at = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        f.sms_opt_source = orNull(oneLine(body.sms_opt_source, 80)) || ('Set by ' + (user.name || user.username));
+      }
       if (f.status === 'won') {
         const was = await db.prepare('SELECT kind, status FROM contacts WHERE id = ?').bind(id).first();
         if (was && (was.kind === 'lead' || was.status !== 'won')) f.won_at = new Date().toISOString().replace('T', ' ').slice(0, 19);
@@ -720,6 +911,15 @@ async function api(req, db, user, parts, url, env) {
       return json({ ok: true, users: rows.results, me: user.id, role });
     }
     if (!isOwner) return json({ ok: false, error: 'Only the owner can add or remove people.' }, 403);
+    if (id && sub === 'reset' && m === 'POST') {
+      if (id === user.id) return json({ ok: false, error: 'Change your own password above.' }, 400);
+      const code = newResetCode();
+      await db.batch([
+        db.prepare('DELETE FROM reset_codes WHERE user_id = ?').bind(id),
+        db.prepare("INSERT INTO reset_codes (code_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+24 hours'))").bind(await sha256(code.replace(/-/g, '')), id),
+      ]);
+      return json({ ok: true, code });
+    }
     if (id && m === 'PUT') {
       if (!ROLES.includes(body.role)) return json({ ok: false, error: 'Pick a role.' }, 400);
       if (id === user.id) return json({ ok: false, error: 'You cannot change your own role.' }, 400);
@@ -744,6 +944,147 @@ async function api(req, db, user, parts, url, env) {
   }
 
   return json({ ok: false, error: 'Not found' }, 404);
+}
+
+// ---------- texting and calling (Twilio) ----------
+// Every text goes out on a person's press in the app. Nothing here sends on its own except Twilio's own STOP reply.
+const STOP_WORDS = ['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit', 'optout', 'revoke'];
+const START_WORDS = ['start', 'unstop'];
+const p10 = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+const e164 = (p) => { const d = String(p || '').replace(/\D/g, ''); if (d.length === 10) return '+1' + d; if (d.length === 11 && d[0] === '1') return '+' + d; return null; };
+const PHONE_SQL = "substr(replace(replace(replace(replace(replace(replace(phone,'(',''),')',''),'-',''),' ',''),'.',''),'+',''), -10)";
+const MSG_COLS = 'm.id, m.contact_id, m.channel, m.direction, m.status, m.body, m.subject, m.from_num, m.to_num, m.campaign_id, m.error, m.author, m.read_at, m.created_at';
+
+async function encKey(db, env) {
+  let raw;
+  if (env.CRM_SECRET && String(env.CRM_SECRET).length >= 32) raw = await crypto.subtle.digest('SHA-256', enc.encode(env.CRM_SECRET));
+  else {
+    await db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('enc_key', ?)").bind(randHex(32)).run();
+    const k = await db.prepare("SELECT value FROM settings WHERE key = 'enc_key'").first();
+    raw = Uint8Array.from(k.value.match(/../g).map((h) => parseInt(h, 16)));
+  }
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
+}
+async function seal(db, env, s) { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await encKey(db, env), enc.encode(s)); return b64(iv) + '.' + b64(ct); }
+async function unseal(db, env, s) { const [a, b] = String(s).split('.'); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(a) }, await encKey(db, env), unb64(b))); }
+
+async function twilioConf(db, env) {
+  const rows = await db.prepare("SELECT key, value FROM settings WHERE key IN ('tw_sid','tw_token','tw_from','tw_forward')").all();
+  const m = {}; rows.results.forEach((r) => { m[r.key] = r.value; });
+  if (!m.tw_sid || !m.tw_token || !m.tw_from) return null;
+  try { return { sid: m.tw_sid, token: await unseal(db, env, m.tw_token), from: m.tw_from, forward: m.tw_forward || null }; } catch { return null; }
+}
+async function twilio(conf, path, params, method = 'POST') {
+  const base = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(conf.sid)}${path}`;
+  const r = await fetch(method === 'GET' && params ? base + '?' + new URLSearchParams(params) : base, {
+    method, headers: { Authorization: 'Basic ' + btoa(conf.sid + ':' + conf.token), ...(method === 'POST' ? { 'Content-Type': 'application/x-www-form-urlencoded' } : {}) },
+    body: method === 'POST' ? new URLSearchParams(params) : undefined,
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.message ? 'Twilio: ' + j.message : 'Twilio did not accept that (' + r.status + ').');
+  return j;
+}
+async function validTwilio(req, conf, params) {
+  const sig = req.headers.get('X-Twilio-Signature');
+  if (!sig || !conf) return false;
+  const data = req.url + Object.keys(params).sort().map((k) => k + params[k]).join('');
+  const key = await crypto.subtle.importKey('raw', enc.encode(conf.token), { name: 'HMAC', hash: 'SHA-1' }, false, ['sign']);
+  return safeEqual(b64(await crypto.subtle.sign('HMAC', key, enc.encode(data))), sig);
+}
+const twiml = (x) => new Response('<?xml version="1.0" encoding="UTF-8"?><Response>' + x + '</Response>', { headers: { 'Content-Type': 'text/xml' } });
+const xesc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+
+function canText(c) {
+  if (!c) return 'Not found.';
+  if (!e164(c.phone)) return 'There is no US phone number on this record.';
+  if (c.sms_opt_in === 0) return (c.name || 'They') + ' asked not to get texts.';
+  return null;
+}
+async function sendSms(db, env, origin, user, c, body, campaignId) {
+  const conf = await twilioConf(db, env);
+  if (!conf) throw new Error('Texting is not set up yet. Add your Twilio details in Settings.');
+  const why = canText(c); if (why) throw new Error(why);
+  const text = clip(body, 1500);
+  if (!text) throw new Error('Write the text first.');
+  const msg = await twilio(conf, '/Messages.json', { To: e164(c.phone), From: conf.from, Body: text, StatusCallback: origin + '/crm/twilio/status' });
+  await db.batch([
+    db.prepare("INSERT INTO messages (contact_id, channel, direction, status, body, from_num, to_num, sid, campaign_id, author) VALUES (?, 'sms', 'out', ?, ?, ?, ?, ?, ?, ?)").bind(c.id, msg.status || 'queued', text, conf.from, e164(c.phone), msg.sid || null, campaignId || null, user ? user.name || user.username : 'J&J'),
+    db.prepare("UPDATE contacts SET updated_at = datetime('now') WHERE id = ?").bind(c.id),
+  ]);
+  return msg;
+}
+
+async function draftTextReply(env, db, contactId) {
+  if (!env.AI) return;
+  const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(contactId).first();
+  if (!c || c.sms_opt_in === 0) return;
+  const hist = await db.prepare("SELECT direction, body, created_at FROM messages WHERE contact_id = ? AND channel = 'sms' AND status <> 'draft' ORDER BY id DESC LIMIT 12").bind(contactId).all();
+  const jobs = await db.prepare('SELECT title, status, amount, scheduled_for, start_time FROM jobs WHERE contact_id = ? ORDER BY id DESC LIMIT 5').bind(contactId).all();
+  const sys = `You write text message replies for Jaden Meadows of J&J. Use only the facts below and the conversation. Reply with ONLY JSON: {"body":"the text"}. Keep it under 320 characters, friendly, plain, first person, signed "Jaden". Never promise a date or a final price; offer a free estimate or ask for photos, make and model, or the address as needed. If they said stop or not interested, reply {"body":""}.\n\n${KNOWLEDGE}`;
+  const convo = hist.results.reverse().map((h) => (h.direction === 'in' ? 'Them: ' : 'Jaden: ') + h.body).join('\n');
+  const user = `Customer record: ${JSON.stringify({ name: c.name, company: c.company, service: c.service, business: c.business, status: c.status, kind: c.kind, address: c.address, details: (c.details || '').slice(0, 600) })}\nTheir jobs: ${JSON.stringify(jobs.results)}\nConversation (newest last):\n${convo}\n\nWrite Jaden's next text.`;
+  let out;
+  try { out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: user }], max_tokens: 300, temperature: 0.4, response_format: { type: 'json_object' } }); } catch { return; }
+  let body = '';
+  const r = out && (out.response ?? out.result ?? out);
+  try { body = typeof r === 'object' ? r.body : JSON.parse(String(r).match(/\{[\s\S]*\}/)[0]).body; } catch { body = ''; }
+  body = clip(body, 600);
+  if (!body) return;
+  await db.prepare("DELETE FROM messages WHERE contact_id = ? AND channel = 'sms' AND status = 'draft' AND author = 'Jarvis'").bind(contactId).run();
+  await db.prepare("INSERT INTO messages (contact_id, channel, direction, status, body, author) VALUES (?, 'sms', 'out', 'draft', ?, 'Jarvis')").bind(contactId, body).run();
+}
+
+async function twilioWebhook(req, db, env, path, ctx) {
+  const form = await req.formData().catch(() => null);
+  const params = {}; if (form) for (const [k, v] of form.entries()) params[k] = String(v);
+  const conf = await twilioConf(db, env);
+  if (!(await validTwilio(req, conf, params))) return new Response('Forbidden', { status: 403 });
+  const url = new URL(req.url);
+
+  if (path === '/twilio/status') {
+    if (params.MessageSid) await db.prepare('UPDATE messages SET status = ?, error = ? WHERE sid = ?').bind(oneLine(params.MessageStatus, 20), params.ErrorCode ? 'Error ' + oneLine(params.ErrorCode, 10) : null, params.MessageSid).run();
+    return new Response('', { status: 204 });
+  }
+
+  // Find who it is (or add them as a new lead).
+  const fromNum = params.From || '';
+  let c = p10(fromNum).length === 10 ? await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE ${PHONE_SQL} = ? ORDER BY CASE kind WHEN 'customer' THEN 0 ELSE 1 END, id LIMIT 1`).bind(p10(fromNum)).first() : null;
+
+  if (path === '/twilio/sms') {
+    const body = clip(params.Body, 1600);
+    if (!c) {
+      const d = p10(fromNum);
+      const nid = await insert(db, 'contacts', { kind: 'lead', status: 'new', name: `Text from (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`, phone: fromNum, source: 'Text', business: 'J&J Coastal' });
+      c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(nid).first();
+    }
+    const media = Number(params.NumMedia || 0) > 0 ? ' [' + Number(params.NumMedia) + ' photo' + (Number(params.NumMedia) > 1 ? 's' : '') + ' sent, open them in Twilio]' : '';
+    await db.prepare("INSERT OR IGNORE INTO messages (contact_id, channel, direction, status, body, from_num, to_num, sid, author) VALUES (?, 'sms', 'in', 'received', ?, ?, ?, ?, ?)").bind(c.id, body + media, fromNum, params.To || null, params.MessageSid || null, c.name).run();
+    const word = body.toLowerCase().replace(/[^a-z]/g, '');
+    if (STOP_WORDS.includes(word)) {
+      await db.prepare("UPDATE contacts SET sms_opt_in = 0, sms_opt_at = datetime('now'), sms_opt_source = 'Texted STOP', updated_at = datetime('now') WHERE id = ?").bind(c.id).run();
+      await db.prepare("DELETE FROM messages WHERE contact_id = ? AND status = 'draft' AND channel = 'sms'").bind(c.id).run();
+    } else if (START_WORDS.includes(word)) {
+      await db.prepare("UPDATE contacts SET sms_opt_in = 1, sms_opt_at = datetime('now'), sms_opt_source = 'Texted START', updated_at = datetime('now') WHERE id = ?").bind(c.id).run();
+    } else {
+      // A real text back puts a cold contact on the pipeline, and gets a follow-up today.
+      await db.prepare("UPDATE contacts SET status = CASE WHEN kind = 'lead' AND status IN ('outreach','prospect') THEN 'contacted' ELSE status END, follow_up = CASE WHEN follow_up IS NULL OR follow_up > ?2 THEN ?2 ELSE follow_up END, updated_at = datetime('now') WHERE id = ?1").bind(c.id, todayET()).run();
+      if (ctx && ctx.waitUntil) ctx.waitUntil(draftTextReply(env, db, c.id).catch(() => {}));
+    }
+    return twiml('');
+  }
+
+  if (path === '/twilio/voice') {
+    if (c) await db.prepare('INSERT INTO notes (contact_id, body, author, kind) VALUES (?, ?, ?, ?)').bind(c.id, 'Called the business line from ' + fromNum + '.', c.name, 'call_in').run();
+    if (!conf.forward) return twiml('<Say>Thanks for calling J and J. Please text this number and we will get right back to you.</Say>');
+    return twiml(`<Dial answerOnBridge="true" timeout="25" callerId="${xesc(fromNum)}"><Number>${xesc(conf.forward)}</Number></Dial>`);
+  }
+
+  if (path === '/twilio/bridge') {
+    const to = e164(url.searchParams.get('to'));
+    if (!to) return twiml('<Say>Sorry, that number is not valid.</Say>');
+    return twiml(`<Say>Connecting your call.</Say><Dial callerId="${xesc(conf.from)}" answerOnBridge="true"><Number>${xesc(to)}</Number></Dial>`);
+  }
+  return new Response('Not found', { status: 404 });
 }
 
 // ---------- Jarvis changes made for the owner ----------
@@ -866,6 +1207,7 @@ export async function handle(context) {
   // Public bits: sign-in page, setup page, and their files (no customer data in any of them).
   if (path === '/login' && req.method === 'GET') return text(LOGIN_HTML('login'), 'text/html; charset=utf-8');
   if (path === '/setup' && req.method === 'GET') return text(LOGIN_HTML('setup'), 'text/html; charset=utf-8');
+  if (path === '/reset' && req.method === 'GET') return text(LOGIN_HTML('reset'), 'text/html; charset=utf-8');
   if (path === '/login.js') return text(LOGIN_JS, 'text/javascript; charset=utf-8');
   if (path === '/app.css') return text(APP_CSS, 'text/css; charset=utf-8');
   if (path === '/manifest.webmanifest') return text(MANIFEST, 'application/manifest+json');
@@ -873,10 +1215,12 @@ export async function handle(context) {
   const im = /^\/i\/([0-9a-f]{32})$/.exec(path);
   if (im && req.method === 'GET') return invoicePage(db, im[1]);
 
+  if (path.startsWith('/twilio/') && req.method === 'POST') return twilioWebhook(req, db, env, path, context);
   const isApi = path.startsWith('/api/');
   if (isApi && req.method !== 'GET' && req.headers.get('X-CRM') !== '1') return json({ ok: false, error: 'Bad request' }, 400);
   if (path === '/api/login' && req.method === 'POST') return handleLogin(req, db);
   if (path === '/api/setup' && req.method === 'POST') return handleSetup(req, db);
+  if (path === '/api/reset' && req.method === 'POST') return handleReset(req, db);
 
   // Everything below needs a signed-in session.
   const user = await currentUser(req, db);
