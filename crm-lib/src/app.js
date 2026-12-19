@@ -141,11 +141,21 @@
         (d.texts.length ? '<section class="card"><h2>Texts ready to send</h2>' + d.texts.map(function (t, i) {
           return '<div class="textq"><div class="note-h"><span><b class="nk">' + esc(t.automation || 'Text') + '</b> to ' + esc(t.contact_name) + '</span></div><p>' + esc(t.body) + '</p><div class="acts"><button class="btn solid sm" data-send="' + i + '">Send from my phone</button><button class="btn sm" data-skip="' + t.id + '">Skip</button></div></div>';
         }).join('') + '<p class="muted small">Send opens your messages app with the text filled in. You tap send.</p></section>' : '') +
+        (d.overdue && d.overdue.n || d.done_unbilled ? '<section class="card"><h2>Money to collect</h2><div class="acts">' + (d.overdue.n ? '<a class="btn solid" href="#/invoices/overdue">' + d.overdue.n + ' overdue: ' + money(d.overdue.total) + '</a>' : '') + (d.done_unbilled ? '<a class="btn" href="#/invoices/open">' + d.done_unbilled + ' finished job' + (d.done_unbilled > 1 ? 's' : '') + ' not billed</a>' : '') + '</div></section>' : '') +
+        (d.reviews_due && d.reviews_due.length ? '<section class="card"><h2>Ask for a review</h2><p class="muted small">Paid in the last 3 weeks and not asked yet.</p>' + d.reviews_due.map(function (c, i) {
+          return '<div class="row"><div class="row-main"><a href="#/contact/' + c.id + '"><b>' + esc(c.company && c.company !== c.name ? c.company : c.name) + '</b></a><span class="sub">Paid ' + esc(when(c.paid_at)) + '</span></div><div class="row-side">' + (c.phone ? '<button class="btn sm" data-rv="' + i + '" data-via="text">Text</button>' : '') + (c.email ? '<button class="btn sm" data-rv="' + i + '" data-via="email">Email</button>' : '') + '<button class="btn sm" data-rvskip="' + c.id + '">Skip</button></div></div>';
+        }).join('') + '</section>' : '') +
         section('Follow up today', follow, 'Nothing due. You are caught up.') +
         section('New leads', d.new_leads.map(contactRow).join(''), 'No new leads right now. Requests from the website land here.') +
         section('Coming up', d.upcoming.map(jobRow).join(''), 'No jobs on the schedule yet.');
       [].forEach.call(view.querySelectorAll('[data-send]'), function (b) { b.addEventListener('click', function () { sendText(d.texts[+b.getAttribute('data-send')], function () { setTimeout(home, 800); }); }); });
       [].forEach.call(view.querySelectorAll('[data-skip]'), function (b) { b.addEventListener('click', function () { api('texts/' + b.getAttribute('data-skip'), { method: 'POST', body: { status: 'skipped' } }).then(home).catch(fail); }); });
+      [].forEach.call(view.querySelectorAll('[data-rv]'), function (b) { b.addEventListener('click', function () {
+        api('settings').then(function (st) {
+          if (!st.review_link) { toast('Add your Google review link in Settings first.', true); location.hash = '#/settings'; return; }
+          return askReview(d.reviews_due[+b.getAttribute('data-rv')], b.getAttribute('data-via'), st.review_link, home);
+        }).catch(fail); }); });
+      [].forEach.call(view.querySelectorAll('[data-rvskip]'), function (b) { b.addEventListener('click', function () { api('contacts/' + b.getAttribute('data-rvskip') + '/review', { method: 'POST', body: { via: 'skip' } }).then(home).catch(fail); }); });
     });
   }
 
@@ -381,7 +391,22 @@
           return '<a class="row" href="#/invoice/' + v.id + '"><div class="row-main"><b>' + esc(v.number) + '</b><span class="sub">' + esc(v.status === 'paid' ? 'Paid' : v.due_date ? 'Due ' + nice(v.due_date) : '') + '</span></div><div class="row-side"><span class="pill inv-' + invState(v) + '">' + esc(invState(v) === 'overdue' ? 'Overdue' : label(INV_ST, v.status)) + '</span><span class="amt">' + money(v.total) + '</span></div></a>'; }).join('') || '<p class="muted">No invoice yet.</p>') +
           ((d.quotes || []).map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>Quote ' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('')) +
           (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button>' : '') +
-          ((d.invoices || []).some(function (v) { return v.status === 'draft' || v.status === 'sent'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
+          ((d.invoices || []).some(function (v) { return v.status !== 'void'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
+        (function () {
+          var mine = d.my_timer, here = mine && mine.job_id === j.id, tot = (d.time || []).reduce(function (x, t) { return x + (t.minutes || 0); }, 0);
+          return '<section class="card"><h2>Time on this job</h2>' +
+            (here ? '<p><b>Your timer is running</b> since ' + esc(when(mine.started_at)) + '.</p><button class="btn solid wide" id="clkout">Stop timer</button>'
+              : '<button class="btn solid wide" id="clkin">Start timer</button>' + (mine ? '<p class="muted small">Your timer is running on another job. Starting here stops that one.</p>' : '')) +
+            ((d.time || []).length ? '<div class="facts">' + d.time.map(function (t) { return '<div><span>' + esc(t.user_name) + (t.running_since ? ' (running)' : '') + '</span><b>' + hrs(t.minutes) + '</b><small>' + t.visits + ' visit' + (t.visits > 1 ? 's' : '') + '</small></div>'; }).join('') + '</div><p class="muted small">Total ' + hrs(tot) + '. <a href="#/time">See timesheets</a></p>' : '<p class="muted small">No time logged yet.</p>') + '</section>';
+        })() +
+        (function () {
+          var costs = d.costs || [], sum = costs.reduce(function (x, k) { return x + (k.amount || 0); }, 0);
+          return '<section class="card"><h2>Parts and costs</h2>' + (costs.length ? costs.map(function (k) {
+            return '<div class="row"><div class="row-main"><b>' + esc(k.description) + '</b><span class="sub">' + esc([k.kind, k.by_name, when(k.created_at)].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + money(k.amount) + '</span>' + (tech ? '' : '<button class="x" data-rmcost="' + k.id + '" aria-label="Remove cost">×</button>') + '</div></div>';
+          }).join('') : '<p class="muted small">No parts or costs logged yet.</p>') +
+            (!tech && j.amount != null ? '<p class="kv">Price ' + money(j.amount) + ' − costs ' + money(sum) + ' = <b>profit ' + money(j.amount - sum) + '</b>' + (j.amount ? ' (' + Math.round((j.amount - sum) / j.amount * 100) + '%)' : '') + '</p>' : costs.length ? '<p class="kv">Costs ' + money(sum) + '</p>' : '') +
+            '<form id="costf" class="costf"><select name="kind">' + opts([['parts', 'Parts'], ['materials', 'Materials'], ['labor', 'Helper labor'], ['equipment', 'Equipment rental'], ['other', 'Other']], 'parts') + '</select><input name="description" maxlength="200" placeholder="What, like brake pads from O\'Reilly" required><input name="amount" inputmode="decimal" maxlength="12" placeholder="$" required><button class="btn sm" type="submit">Add</button></form></section>';
+        })() +
         '<section class="card"><h2>Service location</h2>' + (loc ? '<p>' + esc(loc) + (j.location ? '' : ' <span class="muted small">(client address)</span>') + '</p>' +
           '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Map" src="https://www.google.com/maps?q=' + encodeURIComponent(loc) + '&output=embed"></iframe>' +
           '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(mapsQ(loc)) + '">Open in Google Maps</a>'
@@ -391,6 +416,10 @@
       [].forEach.call(view.querySelectorAll('[data-js]'), function (b) {
         b.addEventListener('click', function () { api('jobs/' + j.id, { method: 'PUT', body: { status: b.getAttribute('data-js') } }).then(function () { toast('Updated'); return job(j.id); }).catch(fail); });
       });
+      var ci = document.getElementById('clkin'); if (ci) ci.addEventListener('click', function () { api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'in' } }).then(function () { toast('Timer started'); return job(j.id); }).catch(fail); });
+      var co = document.getElementById('clkout'); if (co) co.addEventListener('click', function () { var nt = prompt('Anything to note about this visit? (optional)', ''); if (nt === null) return; api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'out', note: nt } }).then(function () { toast('Timer stopped'); return job(j.id); }).catch(fail); });
+      var cf = document.getElementById('costf'); if (cf) cf.addEventListener('submit', function (e) { e.preventDefault(); api('jobs/' + j.id + '/costs', { method: 'POST', body: formData(cf) }).then(function () { toast('Cost added'); return job(j.id); }).catch(fail); });
+      [].forEach.call(view.querySelectorAll('[data-rmcost]'), function (b) { b.addEventListener('click', function () { if (!confirm('Remove this cost?')) return; api('jobs/' + j.id + '/costs/' + b.getAttribute('data-rmcost'), { method: 'DELETE' }).then(function () { return job(j.id); }).catch(fail); }); });
       var mq = document.getElementById('mkq'); if (mq) mq.addEventListener('click', function () { mq.disabled = true; makeQuote({ job_id: j.id }).catch(function (e) { mq.disabled = false; fail(e); }); });
       var mi = document.getElementById('mkinv'); if (mi) mi.addEventListener('click', function () { mi.disabled = true; makeInvoice(j.id).catch(function (e) { mi.disabled = false; fail(e); }); });
       var omw = document.getElementById('omw');
@@ -438,6 +467,7 @@
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
+          '<section class="card"><h2>Google review link</h2><p class="muted small">Used when you ask a customer for a review after a paid job. In your Google Business Profile, tap Ask for reviews and copy the link.</p><form id="revf" class="form"><input name="review_link" maxlength="500" placeholder="https://g.page/r/..." value="' + esc(st.review_link || '') + '"><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
           au.map(function (a) { return '<form class="auto form" data-key="' + esc(a.key) + '"><label class="check"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label><textarea name="template" rows="3" maxlength="600">' + esc(a.template) + '</textarea><button class="btn sm" type="submit">Save</button></form>'; }).join('') + '</section>') +
         (owner ? '<section class="card"><h2>Download your contacts</h2><p class="muted">A spreadsheet file of every lead and customer.</p><a class="btn wide" href="/crm/api/export">Download CSV</a></section>' : '') +
@@ -454,6 +484,8 @@
       hookTextingSettings();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
+      var revf = document.getElementById('revf');
+      if (revf) revf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(revf) }).then(function () { toast('Saved'); }).catch(fail); });
       var pw = document.getElementById('pw');
       pw.addEventListener('submit', function (e) { e.preventDefault(); api('password', { method: 'POST', body: formData(pw) }).then(function () { toast('Password changed'); pw.reset(); }).catch(fail); });
       var adu = document.getElementById('adduser');
@@ -574,7 +606,7 @@
     return api('calendar?from=' + ymd(start) + '&to=' + ymd(end)).then(function (d) {
       var byDay = {};
       function add(day, item) { (byDay[day] = byDay[day] || []).push(item); }
-      d.jobs.forEach(function (j) { add(j.scheduled_for, { t: j.start_time || '99', html: '<a class="ev js-' + esc(j.status) + '" href="#/job/' + j.id + '">' + (j.start_time ? esc(time12(j.start_time)) + ' ' : '') + esc(j.title) + '</a>',
+      d.jobs.forEach(function (j) { add(j.scheduled_for, { t: j.start_time || '99', html: '<a class="ev js-' + esc(j.status) + '" draggable="true" data-jid="' + j.id + '" href="#/job/' + j.id + '">' + (j.start_time ? esc(time12(j.start_time)) + ' ' : '') + esc(j.title) + '</a>',
         line: '<a class="row" href="#/job/' + j.id + '"><div class="row-main"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b><span class="sub">' + esc([j.contact_name, jobLoc(j)].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(j.business) + '<span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span>' + (j.amount != null ? '<span class="amt">' + money(j.amount) + '</span>' : '') + '</div></a>' }); });
       d.follow_ups.forEach(function (c) { add(c.follow_up, { t: '98', html: '<a class="ev fu" href="#/contact/' + c.id + '">Follow up: ' + esc(c.name) + '</a>',
         line: '<a class="row" href="#/contact/' + c.id + '"><div class="row-main"><b>Follow up: ' + esc(c.name) + '</b><span class="sub">' + esc([c.company && c.company !== c.name ? c.company : '', c.phone].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(c.business) + '</div></a>' }); });
@@ -582,17 +614,33 @@
       var cells = '', t = today();
       for (var dt = new Date(start); dt <= end; dt.setDate(dt.getDate() + 1)) {
         var k = ymd(dt), items = byDay[k] || [];
-        cells += '<div class="cell' + (dt.getMonth() !== mo ? ' out' : '') + (k === t ? ' now' : '') + '"><a class="dnum-s" href="#/calendar/' + ym + '/' + k + '">' + dt.getDate() + '</a>' +
+        cells += '<div class="cell' + (dt.getMonth() !== mo ? ' out' : '') + (k === t ? ' now' : '') + '" data-day="' + k + '"><a class="dnum-s" href="#/calendar/' + ym + '/' + k + '">' + dt.getDate() + '</a>' +
           items.slice(0, 3).map(function (i) { return i.html; }).join('') + (items.length > 3 ? '<span class="more">+' + (items.length - 3) + ' more</span>' : '') +
           (items.length ? '<span class="dots">' + items.slice(0, 4).map(function () { return '<i></i>'; }).join('') + '</span>' : '') + '</div>';
       }
       var days = Object.keys(byDay).filter(function (k) { return k.slice(0, 7) === ym; }).sort();
       view.innerHTML = '<div class="bar"><h1>' + esc(first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })) + '</h1><div class="calnav"><a class="btn sm" href="#/calendar/' + prev + '">Prev</a><a class="btn sm" href="#/calendar/' + today().slice(0, 7) + '">Today</a><a class="btn sm" href="#/calendar/' + next + '">Next</a></div></div>' +
         '<section class="card cal"><div class="wk">' + ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div><div class="grid">' + cells + '</div></section>' +
+        ((d.unscheduled || []).length ? '<section class="card"><h2>Booked, no day yet</h2><p class="muted small">Drag one onto a day to set it, or open it to pick a time.</p><div class="unsched">' + d.unscheduled.map(function (j) { return '<a class="ev js-' + esc(j.status) + '" draggable="true" data-jid="' + j.id + '" href="#/job/' + j.id + '">' + esc(j.title) + ' · ' + esc(j.contact_name) + '</a>'; }).join('') + '</div></section>' : '') +
+        '<p class="muted small pad">Tip: drag a job onto another day to move it.</p>' +
         '<section class="card list"><h2>This month</h2>' + (days.map(function (k) {
           return '<h3 class="day" id="d' + k + '">' + esc(nice(k)) + '</h3>' + byDay[k].map(function (i) { return i.line; }).join('');
         }).join('') || '<p class="muted">No jobs or follow-ups this month.</p>') + '</section>' +
         '<div class="pad"><a class="btn" href="#/newjob">+ New job</a></div>';
+      [].forEach.call(view.querySelectorAll('[data-jid]'), function (ev) {
+        ev.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', ev.getAttribute('data-jid')); ev.classList.add('drag'); });
+        ev.addEventListener('dragend', function () { ev.classList.remove('drag'); });
+      });
+      [].forEach.call(view.querySelectorAll('[data-day]'), function (cell) {
+        cell.addEventListener('dragover', function (e) { e.preventDefault(); cell.classList.add('over'); });
+        cell.addEventListener('dragleave', function () { cell.classList.remove('over'); });
+        cell.addEventListener('drop', function (e) {
+          e.preventDefault(); cell.classList.remove('over');
+          var jid = e.dataTransfer.getData('text/plain'), day = cell.getAttribute('data-day');
+          if (!/^\d+$/.test(jid)) return;
+          api('jobs/' + jid, { method: 'PUT', body: { scheduled_for: day } }).then(function () { toast('Moved to ' + nice(day) + '. A text to the customer is ready on Home.'); return calendar(ym); }).catch(fail);
+        });
+      });
       [].forEach.call(view.querySelectorAll('.dnum-s'), function (a) {
         a.addEventListener('click', function (e) { e.preventDefault(); var k = a.getAttribute('href').split('/').pop(), el = document.getElementById('d' + k); if (el) el.scrollIntoView({ behavior: 'smooth' }); else toast('Nothing on ' + nice(k)); });
       });
@@ -809,7 +857,7 @@
     return Promise.all([api('invoices?status=' + status), ME.role === 'tech' ? { payments: [] } : api('payments').catch(function () { return { payments: [] }; }), ME.role === 'tech' ? { invoices: [] } : api('invoices?status=open')]).then(function (rr) {
       var d = rr[0], pays = rr[1].payments, openInv = rr[2].invoices;
       var s = d.summary;
-      view.innerHTML = '<div class="bar"><h1>Invoices</h1></div>' +
+      view.innerHTML = '<div class="bar"><h1>Invoices</h1>' + (ME.role === 'tech' ? '' : '<button class="btn sm" id="ibatch">Bill finished jobs</button>') + '</div>' +
         (s ? '<div class="stats"><a class="stat" href="#/invoices/sent"><b>' + money(s.owed) + '</b><span>Owed on ' + s.owed_n + '</span></a><a class="stat" href="#/invoices/overdue"><b>' + money(s.overdue) + '</b><span>Overdue on ' + s.overdue_n + '</span></a>' +
           '<a class="stat" href="#/invoices/paid"><b>' + money(s.paid_month) + '</b><span>Paid this month</span></a><a class="stat" href="#/invoices/draft"><b>' + s.drafts + '</b><span>Drafts to send</span></a></div>' : '') +
         '<div class="chips">' + [['open', 'Open'], ['draft', 'Drafts'], ['sent', 'Sent'], ['overdue', 'Overdue'], ['paid', 'Paid'], ['void', 'Void'], ['all', 'All']].map(function (x) {
@@ -820,6 +868,7 @@
             '<div class="row-side"><button class="btn solid sm" data-pok="' + p.id + '">Confirm paid</button><button class="btn sm" data-pno="' + p.id + '">Ignore</button></div></div>';
         }).join('') + '</section>' : '') +
         '<section class="card list">' + (d.invoices.map(invRow).join('') || '<p class="muted">No invoices here. Open a job and tap Make invoice, or ask Jarvis.</p>') + '</section>';
+      var ib = document.getElementById('ibatch'); if (ib) ib.addEventListener('click', function () { ib.disabled = true; api('invoices/batch', { method: 'POST' }).then(function (r) { toast(r.made ? r.made + ' draft invoice' + (r.made > 1 ? 's' : '') + ' made. Check and send each one.' : 'No finished jobs are waiting for an invoice.'); return invoices('draft'); }).catch(function (e) { ib.disabled = false; fail(e); }); });
       [].forEach.call(view.querySelectorAll('[data-pok]'), function (b) {
         b.addEventListener('click', function () { var pid = b.getAttribute('data-pok'), sel = view.querySelector('[data-pinv="' + pid + '"]'); api('payments/' + pid + '/confirm', { method: 'POST', body: { invoice_id: sel.value } }).then(function () { toast('Marked paid'); return invoices(status); }).catch(fail); });
       });
@@ -860,6 +909,7 @@
           '<div class="acts"><button class="btn solid" id="semail">Send by email</button><button class="btn" id="stext">Send by text</button><button class="btn" id="slink">Copy the link</button>' +
           (v.status === 'sent' ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(invoiceLink(v)) + '">See what they see</a>' : '') + '</div>' +
           (!d.pay_instructions && !v.pay_link ? '<p class="muted small">Tip: add how customers can pay (Zelle, check, card) in Settings so it shows on every invoice.</p>' : '') + '</section>' : '') +
+        (canBill && v.status === 'sent' ? '<section class="card"><h2>Payment reminder</h2><p class="muted small">' + (st === 'overdue' ? 'This invoice is past due.' : 'Due ' + (v.due_date ? nice(v.due_date) : 'on receipt') + '.') + (v.reminded_at ? ' Last reminder ' + esc(when(v.reminded_at)) + (v.remind_count > 1 ? ' (' + v.remind_count + ' so far)' : '') + '.' : ' No reminder sent yet.') + ' It opens ready to send. You tap send.</p><div class="acts">' + (v.contact_phone ? '<button class="btn' + (st === 'overdue' ? ' solid' : '') + '" id="rtext">Remind by text</button>' : '') + (v.contact_email ? '<button class="btn" id="remail">Remind by email</button>' : '') + '</div></section>' : '') +
         (canBill && !closed ? '<section class="card"><h2>Got paid?</h2><div class="two"><label>How<select id="pmeth">' + opts(d.pay_methods.map(function (x) { return [x, x]; }), 'Zelle') + '</select></label><div></div></div><button class="btn solid wide" id="ipaid">Mark paid</button></section>' : '') +
         (ME.role === 'tech' && draft ? '<section class="card"><p class="muted">Saved as a draft. The office checks it and sends it to the customer.</p></section>' : '') +
         (canBill ? '<section class="card">' + (draft ? '<button class="btn danger wide" id="idel">Delete this draft</button>' : v.status === 'sent' ? '<button class="btn danger wide" id="ivoid">Void this invoice</button>' : v.status === 'paid' ? '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(invoiceLink(v)) + '">Open the paid receipt</a>' : '') + '</section>' : '');
@@ -900,9 +950,70 @@
       var se = document.getElementById('semail'); if (se) se.addEventListener('click', function () { send('email'); });
       var stx = document.getElementById('stext'); if (stx) stx.addEventListener('click', function () { send('text'); });
       var sl = document.getElementById('slink'); if (sl) sl.addEventListener('click', function () { send('link'); });
+      function remind(via) {
+        var first = String(v.contact_name || '').split(' ')[0], link = invoiceLink(v);
+        var msg = 'Hi ' + first + ', a friendly reminder that invoice ' + v.number + ' for ' + money(v.total) + (v.due_date ? (st === 'overdue' ? ' was due ' : ' is due ') + nice(v.due_date) : '') + '. You can see it and pay here: ' + link + '\nIf you already paid, thank you, and please ignore this.\n\nJaden';
+        api('invoices/' + v.id + '/remind', { method: 'POST', body: { via: via } }).then(function () {
+          if (via === 'text') location.href = smsLink(v.contact_phone, msg);
+          else window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(v.contact_email) + '&su=' + encodeURIComponent('Reminder: invoice ' + v.number + ' from J&J') + '&body=' + encodeURIComponent(msg), '_blank', 'noopener');
+          setTimeout(function () { invoice(v.id); }, 700);
+        }).catch(fail);
+      }
+      var rt = document.getElementById('rtext'); if (rt) rt.addEventListener('click', function () { remind('text'); });
+      var rm = document.getElementById('remail'); if (rm) rm.addEventListener('click', function () { remind('email'); });
       var ip = document.getElementById('ipaid'); if (ip) ip.addEventListener('click', function () { if (!confirm('Mark ' + v.number + ' paid?')) return; api('invoices/' + v.id + '/paid', { method: 'POST', body: { method: document.getElementById('pmeth').value } }).then(function () { toast('Marked paid'); return invoice(v.id); }).catch(fail); });
       var iv = document.getElementById('ivoid'); if (iv) iv.addEventListener('click', function () { if (!confirm('Void ' + v.number + '? Its link stops working for the customer.')) return; api('invoices/' + v.id + '/void', { method: 'POST' }).then(function () { toast('Voided'); return invoice(v.id); }).catch(fail); });
       var idl = document.getElementById('idel'); if (idl) idl.addEventListener('click', function () { if (!confirm('Delete this draft?')) return; api('invoices/' + v.id, { method: 'DELETE' }).then(function () { toast('Deleted'); location.hash = v.job_id ? '#/job/' + v.job_id : '#/invoices'; }).catch(fail); });
+    });
+  }
+
+  // ---------- time, reports, reviews ----------
+  function hrs(min) { min = Math.max(0, Math.round(min || 0)); var h = Math.floor(min / 60), m = min % 60; return (h ? h + 'h ' : '') + m + 'm'; }
+  function timesheets(from) {
+    setTab('time');
+    var t = today(), f = /^\d{4}-\d{2}-\d{2}$/.test(from || '') ? from : today(-6);
+    var to = ymd(new Date(new Date(f + 'T12:00:00').getTime() + 6 * 864e5));
+    return api('timesheets?from=' + f + '&to=' + to).then(function (d) {
+      var per = {};
+      d.entries.forEach(function (e) { var k = e.user_name || e.username; per[k] = (per[k] || 0) + (e.minutes || 0); });
+      var prev = ymd(new Date(new Date(f + 'T12:00:00').getTime() - 7 * 864e5)), next = ymd(new Date(new Date(f + 'T12:00:00').getTime() + 7 * 864e5));
+      view.innerHTML = '<div class="bar"><h1>Time</h1><div class="calnav"><a class="btn sm" href="#/time/' + prev + '">Prev</a><a class="btn sm" href="#/time">This week</a><a class="btn sm" href="#/time/' + next + '">Next</a></div></div>' +
+        '<p class="muted pad">' + esc(nice(d.from)) + ' to ' + esc(nice(d.to)) + '</p>' +
+        (d.mine_open ? '<section class="card"><p><b>Your timer is running</b> on <a href="#/job/' + d.mine_open.job_id + '">' + esc(d.mine_open.title) + '</a> since ' + esc(when(d.mine_open.started_at)) + '.</p></section>' : '') +
+        '<div class="stats">' + (Object.keys(per).map(function (k) { return '<div class="stat"><b>' + hrs(per[k]) + '</b><span>' + esc(k) + '</span></div>'; }).join('') || '<div class="stat"><b>0h</b><span>No time logged</span></div>') + '</div>' +
+        '<section class="card list">' + (d.entries.map(function (e) {
+          return '<a class="row" href="#/job/' + e.job_id + '"><div class="row-main"><b>' + esc(e.job_title) + '</b><span class="sub">' + esc([e.user_name || e.username, e.contact_name, when(e.started_at) + (e.ended_at ? '' : ' (running)'), e.note].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + hrs(e.minutes) + '</span></div></a>';
+        }).join('') || '<p class="muted">No time this week. Open a job and tap Start timer when you get there.</p>') + '</section>';
+    });
+  }
+  function bars(rows, key, labelKey) {
+    var max = rows.reduce(function (a, r) { return Math.max(a, r[key] || 0); }, 0) || 1;
+    return rows.map(function (r) { return '<div class="hbar"><span class="hl">' + esc(r[labelKey]) + '</span><span class="ht"><i style="width:' + Math.max(2, Math.round((r[key] || 0) / max * 100)) + '%"></i></span><b>' + money(r[key]) + '</b></div>'; }).join('');
+  }
+  function reports() {
+    setTab('reports');
+    return api('reports').then(function (d) {
+      var months = d.months.map(function (m) { return { label: new Date(m.month + '-15T12:00:00').toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), paid: m.paid }; });
+      var q = d.quotes, decided = q.won + q.lost;
+      view.innerHTML = '<div class="bar"><h1>Reports</h1></div>' +
+        '<div class="stats"><div class="stat"><b>' + money(d.year.paid) + '</b><span>Paid this year (' + d.year.n + ' invoices)</span></div><div class="stat"><b>' + money(d.year.avg) + '</b><span>Average paid invoice</span></div>' +
+        '<a class="stat" href="#/invoices/sent"><b>' + money(d.owed.owed) + '</b><span>Owed on ' + d.owed.n + ' invoices</span></a><a class="stat" href="#/invoices/overdue"><b>' + money(d.owed.overdue) + '</b><span>Overdue on ' + d.owed.overdue_n + '</span></a></div>' +
+        '<section class="card"><h2>Money in by month</h2>' + (months.length ? bars(months, 'paid', 'label') : '<p class="muted">No paid invoices yet.</p>') + '</section>' +
+        '<section class="card"><h2>By business</h2>' + (d.businesses.length ? bars(d.businesses, 'paid', 'business') : '<p class="muted">Nothing yet.</p>') + '</section>' +
+        '<section class="card"><h2>By trade</h2>' + (d.trades.length ? bars(d.trades, 'paid', 'trade') : '<p class="muted">Nothing yet.</p>') + '</section>' +
+        '<section class="card"><h2>Quotes in the last 12 months</h2><p>' + q.won + ' approved, ' + q.lost + ' declined, ' + q.waiting + ' waiting' + (decided ? '. You win ' + Math.round(q.won / decided * 100) + '% of the quotes that get an answer.' : '.') + '</p></section>' +
+        '<section class="card list"><h2>Best jobs by profit</h2><p class="muted small">Price minus the parts and costs logged on the job. Log costs on each job to make this exact.</p>' + (d.top_jobs.map(function (j) {
+          return '<a class="row" href="#/job/' + j.id + '"><div class="row-main"><b>' + esc(j.title) + '</b><span class="sub">' + esc(j.contact_name) + (j.minutes ? ' · ' + hrs(j.minutes) + ' on site' : '') + '</span></div><div class="row-side"><span class="sub">' + money(j.amount) + ' − ' + money(j.costs) + '</span><span class="amt">' + money(j.amount - j.costs) + '</span></div></a>';
+        }).join('') || '<p class="muted">No finished jobs yet.</p>') + '</section>';
+    });
+  }
+  function askReview(c, via, link, after) {
+    var first = String(c.name || '').split(' ')[0];
+    var msg = 'Hi ' + first + ', thanks again for choosing J&J. If you were happy with the work, would you leave us a quick Google review? It really helps a small local business: ' + link + '\n\nThank you,\nJaden';
+    return api('contacts/' + c.id + '/review', { method: 'POST', body: { via: via } }).then(function () {
+      if (via === 'text') location.href = smsLink(c.phone, msg);
+      else window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(c.email) + '&su=' + encodeURIComponent('Thank you from J&J') + '&body=' + encodeURIComponent(msg), '_blank', 'noopener');
+      if (after) setTimeout(after, 700);
     });
   }
 
@@ -1149,7 +1260,7 @@
     var p;
     window.scrollTo(0, 0);
     if (fab && fab.isConnected) fab.style.display = h[0] === 'brain' ? 'none' : '';
-    if (ME.role === 'tech' && ['', 'job', 'jobs', 'invoices', 'invoice', 'settings', 'contact'].indexOf(h[0]) < 0) h = [''];
+    if (ME.role === 'tech' && ['', 'job', 'jobs', 'invoices', 'invoice', 'settings', 'contact', 'time'].indexOf(h[0]) < 0) h = [''];
     switch (h[0]) {
       case '': p = home(); break;
       case 'leads': p = contacts('lead', h[1] || '', '', trade); break;
@@ -1169,6 +1280,8 @@
       case 'campaign': p = campaign(h[1]); break;
       case 'invoice': p = invoice(h[1]); break;
       case 'quotes': p = quotes(h[1]); break;
+      case 'time': p = timesheets(h[1]); break;
+      case 'reports': p = reports(); break;
       case 'quote': p = quote(h[1]); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;
@@ -1190,7 +1303,7 @@
   api('me').then(function (d) {
     ME = d.user;
     document.body.classList.add('role-' + ME.role);
-    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (['home', 'jobs', 'invoices', 'settings'].indexOf(t) < 0) a.style.display = 'none'; });
+    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (['home', 'jobs', 'invoices', 'settings', 'time'].indexOf(t) < 0) a.style.display = 'none'; });
     if (ME.role === 'tech' && fab) fab.remove();
     if (ME.role === 'tech' && bs) bs.style.display = 'none';
   }).catch(function () {}).then(route);

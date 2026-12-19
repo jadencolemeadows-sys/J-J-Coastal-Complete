@@ -83,7 +83,8 @@ export function bizFor(service) { return /industrial|millwright|welding|fabricat
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades'];
+const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets'];
+const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
 const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', 'paid', 'lost'];
@@ -116,7 +117,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -294,7 +295,10 @@ async function api(req, db, user, parts, url, env) {
       db.prepare(`SELECT COUNT(CASE WHEN kind='lead' AND status NOT IN ${OFF_PIPE} THEN 1 END) AS open_leads, COUNT(CASE WHEN status='outreach' THEN 1 END) AS outreach, COUNT(CASE WHEN kind='customer' THEN 1 END) AS customers FROM contacts WHERE (?1 IS NULL OR business = ?1)`).bind(biz),
     ]);
     const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
-    return json({ ok: true, today, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+    const rv = await db.prepare("SELECT c.id, c.name, c.company, c.phone, c.email, c.business, MAX(i.paid_at) AS paid_at FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.paid_at >= datetime('now','-21 days') AND c.review_asked_at IS NULL AND (?1 IS NULL OR c.business = ?1) GROUP BY c.id ORDER BY paid_at DESC LIMIT 10").bind(biz).all();
+    const od = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM invoices WHERE status = 'sent' AND due_date < ?1 AND (?2 IS NULL OR business = ?2)").bind(today, biz).first();
+    const dn = await db.prepare("SELECT COUNT(*) AS n FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND (?1 IS NULL OR j.business = ?1) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void')").bind(biz).first();
+    return json({ ok: true, today, reviews_due: rv.results, overdue: od, done_unbilled: dn.n, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
   }
 
   if (res === 'texting') {
@@ -458,11 +462,17 @@ async function api(req, db, user, parts, url, env) {
   if (res === 'settings') {
     if (isTech) return deny();
     if (m === 'GET') {
-      const r = await db.prepare("SELECT value FROM settings WHERE key = 'pay_instructions'").first();
-      return json({ ok: true, pay_instructions: r ? r.value : '' });
+      const r = await db.prepare("SELECT key, value FROM settings WHERE key IN ('pay_instructions','review_link')").all();
+      const g = (k) => { const x = r.results.find((y) => y.key === k); return x ? x.value : ''; };
+      return json({ ok: true, pay_instructions: g('pay_instructions'), review_link: g('review_link') });
     }
     if (m === 'PUT') {
-      await db.prepare("INSERT INTO settings (key, value) VALUES ('pay_instructions', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(clip(body.pay_instructions, 1000)).run();
+      if ('review_link' in body) {
+        const rl = oneLine(body.review_link, 500);
+        if (rl && !/^https:\/\/[^\s<>"']+$/.test(rl)) return json({ ok: false, error: 'The review link has to start with https://' }, 400);
+        await db.prepare("INSERT INTO settings (key, value) VALUES ('review_link', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(rl).run();
+      }
+      if ('pay_instructions' in body) await db.prepare("INSERT INTO settings (key, value) VALUES ('pay_instructions', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(clip(body.pay_instructions, 1000)).run();
       return json({ ok: true });
     }
   }
@@ -490,6 +500,71 @@ async function api(req, db, user, parts, url, env) {
         return json({ ok: true });
       }
     }
+  }
+
+  if (res === 'timesheets' && m === 'GET') {
+    const today = todayET();
+    const from = isDate(url.searchParams.get('from')) ? url.searchParams.get('from') : addDays(today, -6);
+    const to = isDate(url.searchParams.get('to')) ? url.searchParams.get('to') : today;
+    const who = isTech ? user.id : (/^\d+$/.test(url.searchParams.get('user') || '') ? Number(url.searchParams.get('user')) : null);
+    const rows = await db.prepare(`SELECT t.id, t.job_id, t.user_id, t.started_at, t.ended_at, COALESCE(t.minutes, CAST(ROUND((julianday('now') - julianday(t.started_at)) * 1440) AS INTEGER)) AS minutes, t.note, u.name AS user_name, u.username, j.title AS job_title, c.name AS contact_name
+      FROM time_entries t JOIN users u ON u.id = t.user_id JOIN jobs j ON j.id = t.job_id JOIN contacts c ON c.id = j.contact_id
+      WHERE date(t.started_at, '-5 hours') BETWEEN ? AND ? AND (? IS NULL OR t.user_id = ?) ORDER BY t.started_at DESC LIMIT 1000`).bind(from, to, who, who).all();
+    const open = await db.prepare('SELECT t.job_id, t.started_at, j.title FROM time_entries t JOIN jobs j ON j.id = t.job_id WHERE t.user_id = ? AND t.ended_at IS NULL').bind(user.id).first();
+    return json({ ok: true, from, to, entries: rows.results, mine_open: open || null });
+  }
+
+  if (res === 'reports' && m === 'GET') {
+    if (isTech) return deny();
+    const today = todayET(), biz = bizParam(url);
+    const start = addDays(today.slice(0, 7) + '-01', -335).slice(0, 7) + '-01';
+    const [byMonth, byBiz, byTrade, owed, top, qs, ytd] = await db.batch([
+      db.prepare("SELECT substr(paid_at,1,7) AS month, SUM(total) AS paid, COUNT(*) AS n FROM invoices WHERE status = 'paid' AND paid_at >= ?1 AND (?2 IS NULL OR business = ?2) GROUP BY month ORDER BY month").bind(start, biz),
+      db.prepare("SELECT COALESCE(business,'Not set') AS business, SUM(total) AS paid, COUNT(*) AS n FROM invoices WHERE status = 'paid' AND paid_at >= ?1 GROUP BY business ORDER BY paid DESC").bind(start),
+      db.prepare("SELECT COALESCE(j.service,'Not set') AS trade, SUM(i.total) AS paid, COUNT(*) AS n FROM invoices i LEFT JOIN jobs j ON j.id = i.job_id WHERE i.status = 'paid' AND i.paid_at >= ?1 AND (?2 IS NULL OR i.business = ?2) GROUP BY trade ORDER BY paid DESC LIMIT 12").bind(start, biz),
+      db.prepare("SELECT COALESCE(SUM(total),0) AS owed, COUNT(*) AS n, COALESCE(SUM(CASE WHEN due_date < ?1 THEN total END),0) AS overdue, COUNT(CASE WHEN due_date < ?1 THEN 1 END) AS overdue_n FROM invoices WHERE status = 'sent' AND (?2 IS NULL OR business = ?2)").bind(today, biz),
+      db.prepare(`SELECT j.id, j.title, j.amount, c.name AS contact_name, COALESCE((SELECT SUM(amount) FROM job_costs WHERE job_id = j.id),0) AS costs, COALESCE((SELECT SUM(COALESCE(minutes,0)) FROM time_entries WHERE job_id = j.id),0) AS minutes
+        FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.status IN ('done','invoiced','paid') AND j.amount > 0 AND j.updated_at >= ?1 AND (?2 IS NULL OR j.business = ?2) ORDER BY (j.amount - costs) DESC LIMIT 10`).bind(start, biz),
+      db.prepare("SELECT COUNT(CASE WHEN status = 'approved' THEN 1 END) AS won, COUNT(CASE WHEN status = 'declined' THEN 1 END) AS lost, COUNT(CASE WHEN status = 'sent' THEN 1 END) AS waiting, COALESCE(AVG(CASE WHEN status = 'approved' THEN NULL END),0) AS x FROM quotes WHERE created_at >= ?1 AND (?2 IS NULL OR business = ?2)").bind(start, biz),
+      db.prepare("SELECT COALESCE(SUM(total),0) AS paid, COUNT(*) AS n, COALESCE(AVG(total),0) AS avg FROM invoices WHERE status = 'paid' AND substr(paid_at,1,4) = substr(?1,1,4) AND (?2 IS NULL OR business = ?2)").bind(today, biz),
+    ]);
+    return json({ ok: true, start, months: byMonth.results, businesses: byBiz.results, trades: byTrade.results, owed: owed.results[0], top_jobs: top.results, quotes: qs.results[0], year: ytd.results[0] });
+  }
+
+  if (res === 'invoices' && idStr === 'batch' && m === 'POST') {
+    if (isTech) return deny();
+    const today = todayET();
+    const jobs = await db.prepare("SELECT j.id, j.contact_id, j.title, j.details, j.amount, j.business FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void') LIMIT 50").all();
+    let made = 0;
+    for (const job of jobs.results) {
+      const items = [{ desc: oneLine(job.title + (job.details ? ': ' + job.details : ''), 300), qty: 1, price: Number(job.amount) || 0 }];
+      const t = invTotals(items, 0);
+      const r = await db.prepare("INSERT INTO invoices (contact_id, job_id, status, items, subtotal, tax_rate, tax, total, due_date, token, business, created_by) VALUES (?, ?, 'draft', ?, ?, 0, ?, ?, ?, ?, ?, ?)")
+        .bind(job.contact_id, job.id, JSON.stringify(items), t.subtotal, t.tax, t.total, addDays(today, 7), randHex(16), job.business, user.id).run();
+      await db.prepare('UPDATE invoices SET number = ? WHERE id = ?').bind('JJ-' + (1000 + r.meta.last_row_id), r.meta.last_row_id).run();
+      made++;
+    }
+    return json({ ok: true, made });
+  }
+  if (res === 'invoices' && id && sub === 'remind' && m === 'POST') {
+    if (isTech) return deny();
+    const inv = await db.prepare("SELECT id, number, contact_id, job_id, total, due_date, status FROM invoices WHERE id = ?").bind(id).first();
+    if (!inv || inv.status !== 'sent') return json({ ok: false, error: 'Only a sent, unpaid invoice can get a reminder.' }, 400);
+    const via = body.via === 'text' ? 'text' : 'email';
+    await db.batch([
+      db.prepare("UPDATE invoices SET reminded_at = datetime('now'), remind_count = COALESCE(remind_count,0) + 1 WHERE id = ?").bind(id),
+      db.prepare('INSERT INTO notes (contact_id, job_id, body, author, kind) VALUES (?, ?, ?, ?, ?)').bind(inv.contact_id, inv.job_id, `Payment reminder for invoice ${inv.number} (${money2(inv.total)}) opened to send by ${via}.`, user.name || user.username, via === 'text' ? 'text_out' : 'email_draft'),
+    ]);
+    return json({ ok: true });
+  }
+  if (res === 'contacts' && id && sub === 'review' && m === 'POST' && !isTech) {
+    const via = body.via === 'text' ? 'text' : 'email';
+    if (body.via === 'skip') { await db.prepare("UPDATE contacts SET review_asked_at = datetime('now') WHERE id = ?").bind(id).run(); return json({ ok: true }); }
+    await db.batch([
+      db.prepare("UPDATE contacts SET review_asked_at = datetime('now') WHERE id = ?").bind(id),
+      db.prepare('INSERT INTO notes (contact_id, body, author, kind) VALUES (?, ?, ?, ?)').bind(id, `Review request opened to send by ${via}.`, user.name || user.username, via === 'text' ? 'text_out' : 'email_draft'),
+    ]);
+    return json({ ok: true });
   }
 
   if (res === 'quotes') {
@@ -762,7 +837,8 @@ async function api(req, db, user, parts, url, env) {
       db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ?1 AND ?2 AND j.status <> 'lost' AND (?3 IS NULL OR j.business = ?3) ORDER BY j.scheduled_for, j.start_time`).bind(from, to, biz),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up BETWEEN ?1 AND ?2 AND status NOT IN ('outreach','lost') AND (?3 IS NULL OR business = ?3) ORDER BY follow_up`).bind(from, to, biz),
     ]);
-    return json({ ok: true, jobs: jobs.results, follow_ups: fus.results });
+    const uns = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for IS NULL AND j.status IN ('scheduled','in_progress') AND (?1 IS NULL OR j.business = ?1) ORDER BY j.id DESC LIMIT 30`).bind(biz).all();
+    return json({ ok: true, jobs: jobs.results, follow_ups: fus.results, unscheduled: uns.results });
   }
 
   if (res === 'contacts' && idStr === 'import' && m === 'POST') {
@@ -967,6 +1043,41 @@ async function api(req, db, user, parts, url, env) {
       if (f.status === 'scheduled' && f.scheduled_for) await queueText(db, 'job_scheduled', cid, newId);
       return json({ ok: true, id: newId });
     }
+    if (id && sub === 'clock' && m === 'POST') {
+      const jb = await db.prepare('SELECT id, contact_id, title FROM jobs WHERE id = ?').bind(id).first();
+      if (!jb) return json({ ok: false, error: 'Not found' }, 404);
+      const open = await db.prepare('SELECT id, job_id FROM time_entries WHERE user_id = ? AND ended_at IS NULL').bind(user.id).first();
+      if (body.action === 'in') {
+        if (open && open.job_id === id) return json({ ok: true });
+        const stmts = [];
+        if (open) stmts.push(db.prepare("UPDATE time_entries SET ended_at = datetime('now'), minutes = MAX(1, CAST(ROUND((julianday('now') - julianday(started_at)) * 1440) AS INTEGER)) WHERE id = ?").bind(open.id));
+        stmts.push(db.prepare('INSERT INTO time_entries (job_id, user_id) VALUES (?, ?)').bind(id, user.id));
+        stmts.push(db.prepare("UPDATE jobs SET status = 'in_progress', updated_at = datetime('now') WHERE id = ? AND status = 'scheduled'").bind(id));
+        await db.batch(stmts);
+        return json({ ok: true, switched: !!open });
+      }
+      if (body.action === 'out') {
+        if (!open || open.job_id !== id) return json({ ok: false, error: 'Your timer is not running on this job.' }, 400);
+        await db.prepare("UPDATE time_entries SET ended_at = datetime('now'), minutes = MAX(1, CAST(ROUND((julianday('now') - julianday(started_at)) * 1440) AS INTEGER)), note = ? WHERE id = ?").bind(orNull(oneLine(body.note, 200)), open.id).run();
+        return json({ ok: true });
+      }
+      return json({ ok: false, error: 'Bad request' }, 400);
+    }
+    if (id && sub === 'costs') {
+      if (m === 'POST' && !parts[3]) {
+        const amt = parseFloat(String(body.amount ?? '').replace(/[$,\s]/g, ''));
+        const desc = oneLine(body.description, 200);
+        if (!desc || !Number.isFinite(amt) || amt < 0 || amt > 1e7) return json({ ok: false, error: 'Add what it was and what it cost.' }, 400);
+        const kind = COST_KINDS.includes(body.kind) ? body.kind : 'parts';
+        if (!(await db.prepare('SELECT id FROM jobs WHERE id = ?').bind(id).first())) return json({ ok: false, error: 'Not found' }, 404);
+        await db.prepare('INSERT INTO job_costs (job_id, kind, description, amount, created_by) VALUES (?, ?, ?, ?, ?)').bind(id, kind, desc, cents(amt), user.id).run();
+        return json({ ok: true });
+      }
+      if (m === 'DELETE' && /^\d+$/.test(parts[3] || '')) {
+        await db.prepare('DELETE FROM job_costs WHERE id = ? AND job_id = ?').bind(Number(parts[3]), id).run();
+        return json({ ok: true });
+      }
+    }
     if (id && m === 'GET') {
       const j = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(id).first();
       if (!j) return json({ ok: false, error: 'Not found' }, 404);
@@ -974,8 +1085,13 @@ async function api(req, db, user, parts, url, env) {
         db.prepare('SELECT id, body, author, created_at FROM notes WHERE job_id = ? ORDER BY id DESC').bind(id),
         db.prepare('SELECT id, number, status, total, due_date FROM invoices WHERE job_id = ? ORDER BY id DESC').bind(id),
       ]);
+      const [costs, times, mine] = await db.batch([
+        db.prepare('SELECT k.id, k.kind, k.description, k.amount, k.created_at, u.name AS by_name FROM job_costs k LEFT JOIN users u ON u.id = k.created_by WHERE k.job_id = ? ORDER BY k.id').bind(id),
+        db.prepare("SELECT t.user_id, u.name AS user_name, SUM(COALESCE(t.minutes, CAST(ROUND((julianday('now') - julianday(t.started_at)) * 1440) AS INTEGER))) AS minutes, COUNT(*) AS visits, MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS running_since FROM time_entries t JOIN users u ON u.id = t.user_id WHERE t.job_id = ? GROUP BY t.user_id").bind(id),
+        db.prepare('SELECT job_id, started_at FROM time_entries WHERE user_id = ? AND ended_at IS NULL').bind(user.id),
+      ]);
       const qs = isTech ? { results: [] } : await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.job_id = ? ORDER BY q.id DESC`).bind(id).all();
-      return json({ ok: true, job: j, notes: notes.results, invoices: invs.results, quotes: qs.results.map(quoteOut).map((x) => ({ id: x.id, number: x.number, status: x.status, low: x.low, high: x.high, total: x.total })) });
+      return json({ ok: true, job: j, notes: notes.results, invoices: invs.results, costs: costs.results, time: times.results, my_timer: mine.results[0] || null, quotes: qs.results.map(quoteOut).map((x) => ({ id: x.id, number: x.number, status: x.status, low: x.low, high: x.high, total: x.total })) });
     }
     if (id && sub === 'text' && m === 'POST') {
       const jb = await db.prepare('SELECT contact_id FROM jobs WHERE id = ?').bind(id).first();
@@ -1006,7 +1122,7 @@ async function api(req, db, user, parts, url, env) {
       return json({ ok: true });
     }
     if (id && m === 'DELETE') {
-      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('UPDATE quotes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
+      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('UPDATE quotes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM job_costs WHERE job_id = ?').bind(id), db.prepare('DELETE FROM time_entries WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
       return json({ ok: true });
     }
   }
@@ -1301,7 +1417,7 @@ async function applyJarvis(db, user, acts) {
 }
 
 // ---------- invoices ----------
-const INV_COLS = 'i.id, i.number, i.contact_id, i.job_id, i.status, i.items, i.subtotal, i.tax_rate, i.tax, i.total, i.due_date, i.notes, i.pay_link, i.token, i.business, i.created_by, i.paid_method, i.created_at, i.updated_at, i.sent_at, i.paid_at, c.name AS contact_name, c.company AS contact_company, c.email AS contact_email, c.phone AS contact_phone, c.address AS contact_address, j.title AS job_title, j.location AS job_location';
+const INV_COLS = 'i.id, i.number, i.contact_id, i.job_id, i.status, i.items, i.subtotal, i.tax_rate, i.tax, i.total, i.due_date, i.notes, i.pay_link, i.token, i.business, i.created_by, i.paid_method, i.created_at, i.updated_at, i.sent_at, i.paid_at, i.reminded_at, i.remind_count, c.name AS contact_name, c.company AS contact_company, c.email AS contact_email, c.phone AS contact_phone, c.address AS contact_address, j.title AS job_title, j.location AS job_location';
 const cents = (n) => Math.round(n * 100) / 100;
 const money2 = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function invItems(list) {

@@ -90,3 +90,13 @@ CREATE INDEX IF NOT EXISTS quotes_contact ON quotes(contact_id);
 CREATE INDEX IF NOT EXISTS quotes_job ON quotes(job_id);
 -- Customer page link (added Dec 19): ALTER TABLE contacts ADD COLUMN portal_token TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS contacts_portal ON contacts(portal_token);
+
+-- Job time clock, job costs, payment reminders, review requests (added Dec 19).
+CREATE TABLE IF NOT EXISTS time_entries (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, user_id INTEGER NOT NULL, started_at TEXT NOT NULL DEFAULT (datetime('now')), ended_at TEXT, minutes INTEGER, note TEXT);
+CREATE INDEX IF NOT EXISTS time_job ON time_entries(job_id);
+CREATE INDEX IF NOT EXISTS time_user ON time_entries(user_id, started_at);
+CREATE TABLE IF NOT EXISTS job_costs (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'parts', description TEXT NOT NULL, amount REAL NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS costs_job ON job_costs(job_id);
+-- ALTER TABLE invoices ADD COLUMN reminded_at TEXT;
+-- ALTER TABLE invoices ADD COLUMN remind_count INTEGER NOT NULL DEFAULT 0;
+-- ALTER TABLE contacts ADD COLUMN review_asked_at TEXT;
