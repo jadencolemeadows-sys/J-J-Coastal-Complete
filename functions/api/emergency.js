@@ -30,7 +30,8 @@ export async function onRequestPost({ request, env }) {
     vehicle: oneLine(d.vehicle, 100), what: clip(d.what, 2000), page: oneLine(d.page, 100),
   };
   if (!f.name || !f.phone || !f.location || !f.what) return json({ ok: false, error: 'missing_fields' }, 400);
-  const inCrm = await toCrm({ ...f, form: 'emergency', sms_consent: oneLine(d.sms_consent, 10) });
+  const crmPhotos = (Array.isArray(d.photos) ? d.photos : []).slice(0, 3).filter((p) => p && typeof p.content === 'string' && p.content.length < 1900000 && /^[A-Za-z0-9+/=]+$/.test(p.content)).map((p) => ({ filename: oneLine(p.filename, 60), content: p.content }));
+  const inCrm = await toCrm({ ...f, photos: crmPhotos, form: 'emergency', sms_consent: oneLine(d.sms_consent, 10) });
   if (!env.RESEND_API_KEY) return inCrm ? json({ ok: true }) : json({ ok: false, error: 'not_configured' }, 503);
 
   const attachments = [];

@@ -38,7 +38,8 @@ export async function onRequestPost({ request, env }) {
   f.contact_pref = ['Call', 'Text', 'Email'].includes(d.contact_pref) ? d.contact_pref : 'Call';
   for (const k of S.need) if (!f[k]) return json({ ok: false, error: 'missing_fields' }, 400);
   if (f.email && !EMAIL_RE.test(f.email)) return json({ ok: false, error: 'bad_email' }, 400);
-  const inCrm = await toCrm({ ...f, form: 'request', service: d.service, sms_consent: f.sms_consent, contact_pref: f.contact_pref, page: oneLine(d.page, 100), photos_count: (Array.isArray(d.photos) ? d.photos : []).length });
+  const crmPhotos = (Array.isArray(d.photos) ? d.photos : []).slice(0, 4).filter((p) => p && typeof p.content === 'string' && p.content.length < 1900000 && /^[A-Za-z0-9+/=]+$/.test(p.content)).map((p) => ({ filename: oneLine(p.filename, 60), content: p.content }));
+  const inCrm = await toCrm({ ...f, photos: crmPhotos, form: 'request', service: d.service, sms_consent: f.sms_consent, contact_pref: f.contact_pref, page: oneLine(d.page, 100), photos_count: (Array.isArray(d.photos) ? d.photos : []).length });
   if (!env.RESEND_API_KEY) return inCrm ? json({ ok: true }) : json({ ok: false, error: 'not_configured' }, 503);
 
   const attachments = [];
