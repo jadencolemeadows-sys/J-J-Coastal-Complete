@@ -110,3 +110,7 @@ CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, state TEXT, county TEX
 CREATE TABLE IF NOT EXISTS job_photos (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, mime TEXT NOT NULL DEFAULT 'image/jpeg', data TEXT NOT NULL, caption TEXT, ai_text TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS photos_job ON job_photos(job_id);
 CREATE TABLE IF NOT EXISTS ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, business TEXT, service TEXT, goal TEXT, area TEXT, budget_day REAL, start_date TEXT, end_date TEXT, audience TEXT, headline TEXT, primary_text TEXT, description TEXT, cta TEXT, status TEXT NOT NULL DEFAULT 'idea', spend REAL, leads INTEGER, notes TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+
+-- Photos people attach on the website request forms, shown on the lead.
+CREATE TABLE IF NOT EXISTS lead_photos (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, mime TEXT NOT NULL DEFAULT 'image/jpeg', data TEXT NOT NULL, caption TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS lead_photos_contact ON lead_photos(contact_id);

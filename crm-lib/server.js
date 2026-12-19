@@ -84,7 +84,7 @@ export function bizFor(service) { return /industrial|millwright|welding|fabricat
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe'];
+const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe', 'leadphoto'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
@@ -508,6 +508,11 @@ async function api(req, db, user, parts, url, env) {
   if (res === 'photo' && id && m === 'GET') {
     const ph = await db.prepare('SELECT p.mime, p.data, p.job_id FROM job_photos p WHERE p.id = ?').bind(id).first();
     if (!ph || (isTech && !(await techJob(ph.job_id)))) return json({ ok: false, error: 'Not found' }, 404);
+    return new Response(unb64(ph.data), { headers: withSec({ 'Content-Type': ph.mime || 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }) });
+  }
+  if (res === 'leadphoto' && id && m === 'GET') {
+    const ph = await db.prepare('SELECT mime, data, contact_id FROM lead_photos WHERE id = ?').bind(id).first();
+    if (!ph || (isTech && !(await techContact(ph.contact_id)))) return json({ ok: false, error: 'Not found' }, 404);
     return new Response(unb64(ph.data), { headers: withSec({ 'Content-Type': ph.mime || 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }) });
   }
   if (res === 'ads') {
@@ -1156,7 +1161,8 @@ async function api(req, db, user, parts, url, env) {
         db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.contact_id = ? AND j.assigned_to = ? ORDER BY j.id DESC`).bind(id, user.id),
         db.prepare('SELECT n.id, n.job_id, n.kind, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? AND n.job_id IN (SELECT id FROM jobs WHERE assigned_to = ?) ORDER BY n.id DESC LIMIT 100').bind(id, user.id),
       ]);
-      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, limited: true });
+      const lp = await db.prepare('SELECT id, caption, created_at FROM lead_photos WHERE contact_id = ? ORDER BY id DESC LIMIT 40').bind(id).all();
+      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, photos: lp.results, limited: true });
     }
     if (sub !== 'notes' || m !== 'POST') return deny();
   }
@@ -1204,7 +1210,8 @@ async function api(req, db, user, parts, url, env) {
         const pt = await db.prepare('SELECT portal_token FROM contacts WHERE id = ?').bind(id).first();
         portal = pt && pt.portal_token;
       }
-      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, quotes, portal });
+      const lp = await db.prepare('SELECT id, caption, created_at FROM lead_photos WHERE contact_id = ? ORDER BY id DESC LIMIT 40').bind(id).all();
+      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, quotes, portal, photos: lp.results });
     }
     if (id && !sub && m === 'PUT') {
       const f = contactFields(body, true);
@@ -1229,6 +1236,7 @@ async function api(req, db, user, parts, url, env) {
         db.prepare('DELETE FROM notes WHERE contact_id = ?').bind(id),
         db.prepare('DELETE FROM jobs WHERE contact_id = ?').bind(id),
         db.prepare('DELETE FROM quotes WHERE contact_id = ?').bind(id),
+        db.prepare('DELETE FROM lead_photos WHERE contact_id = ?').bind(id),
         db.prepare('DELETE FROM contacts WHERE id = ?').bind(id),
       ]);
       return json({ ok: true });
@@ -2005,7 +2013,7 @@ async function pipeStages(db, biz) {
 
 // ---------- router ----------
 async function intake(req, db, env) {
-  if (Number(req.headers.get('Content-Length') || 0) > 64 * 1024) return json({ ok: false, error: 'too_large' }, 413);
+  if (Number(req.headers.get('Content-Length') || 0) > 9 * 1024 * 1024) return json({ ok: false, error: 'too_large' }, 413);
   let d;
   try { d = await req.json(); } catch { return json({ ok: false, error: 'bad_request' }, 400); }
   if (!d || typeof d !== 'object' || d.website) return json({ ok: true });
@@ -2013,8 +2021,14 @@ async function intake(req, db, env) {
   if (!lead) return json({ ok: false, error: 'missing_fields' }, 400);
   const busy = await db.prepare("SELECT COUNT(*) AS n FROM contacts WHERE source IN ('Website form','Emergency form') AND created_at > datetime('now','-1 hour')").first();
   if (busy && busy.n >= 40) return json({ ok: false, error: 'busy' }, 429);
-  const ok = await saveLead(env, lead);
-  return json({ ok }, ok ? 200 : 500);
+  const cid = await saveLead(env, lead);
+  if (!cid) return json({ ok: false }, 500);
+  let saved = 0;
+  for (const ph of lead.photos || []) {
+    try { await db.prepare('INSERT INTO lead_photos (contact_id, mime, data, caption) VALUES (?, ?, ?, ?)').bind(cid, 'image/jpeg', ph.content, ph.caption || null).run(); saved++; }
+    catch (e) { console.log('lead photo failed', e && e.message); }
+  }
+  return json({ ok: true, photos: saved });
 }
 
 export async function handle(context) {

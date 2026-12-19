@@ -41,7 +41,7 @@ export async function saveLead(env, lead) {
         .bind(lead.sms_opt_source || 'Website form checkbox', id).run();
     }
     if (!existing) await queueText(db, 'new_lead', id, null, today);
-    return true;
+    return id;
   } catch (e) {
     console.log('crm saveLead failed', e && e.message);
     return false;
@@ -57,6 +57,10 @@ export const REQUEST_FORMS = {
   mechanic: { label: 'Mobile mechanic job', fields: [['name', 'Name'], ['phone', 'Phone'], ['email', 'Email'], ['vehicle_type', 'Type'], ['vehicle', 'Year, make, model'], ['engine', 'Engine or outboard'], ['location', 'Where it is'], ['when', 'When'], ['what', "What's going on"]], need: ['name', 'phone', 'location', 'what'] },
   handyman: { label: 'Handyman job', fields: [['name', 'Name'], ['phone', 'Phone'], ['email', 'Email'], ['location', 'Address or town'], ['work', 'Type of job'], ['property', 'Property'], ['when', 'When'], ['what', 'Job details']], need: ['name', 'phone', 'location', 'what'] },
 };
+function cleanPhotos(list, max) {
+  return (Array.isArray(list) ? list : []).slice(0, max).filter((p) => p && typeof p.content === 'string' && p.content.length > 100 && p.content.length < 1900000 && /^[A-Za-z0-9+/=]+$/.test(p.content))
+    .map((p) => ({ content: p.content, caption: lineT(p.filename, 80) }));
+}
 export function leadFromForm(d) {
   if (!d || typeof d !== 'object') return null;
   const consent = d.sms_consent === true || d.sms_consent === 'Yes' || d.sms_consent === 'yes' || d.sms_consent === 'on';
@@ -67,7 +71,7 @@ export function leadFromForm(d) {
     if (f.vehicle && f.kind !== 'Home') lines.push(`Year, make, model: ${f.vehicle}`);
     lines.push(`Where: ${f.location}`, `What is wrong: ${f.what}`);
     if (consent) lines.push('Agreed to texts: Yes');
-    return { name: f.name, phone: f.phone, address: f.location, source: 'Emergency form', urgent: true, sms_opt_in: consent,
+    return { name: f.name, phone: f.phone, address: f.location, source: 'Emergency form', urgent: true, sms_opt_in: consent, photos: cleanPhotos(d.photos, 3),
       service: f.kind === 'Home' ? 'Handyman / home' : f.kind === 'Boat or jet ski' ? 'Marine' : 'Mobile mechanic',
       summary: ['EMERGENCY', f.vehicle, f.what].filter(Boolean).join(' - '),
       note: `EMERGENCY request from the website (${f.page || '/emergency/'})\n\n` + lines.join('\n') };
@@ -82,11 +86,11 @@ export function leadFromForm(d) {
   const lines = S.fields.filter(([k]) => f[k]).map(([k, label]) => `${label}: ${f[k]}`);
   const pref = ['Call', 'Text', 'Email'].includes(d.contact_pref) ? d.contact_pref : 'Call';
   lines.push(`Best way to reach: ${pref}`, `Agreed to texts: ${consent ? 'Yes' : 'No'}`);
-  const n = Number(d.photos_count) || 0;
-  if (n > 0) lines.push(`Photos sent with the email: ${Math.min(n, 4)}`);
+  const n = cleanPhotos(d.photos, 4).length;
+  if (n > 0) lines.push(`Photos: ${n}, shown on this lead`);
   return { name: f.name, company: f.company, phone: f.phone, email: f.email, address: f.location, source: 'Website form',
     service: d.service === 'industrial' ? 'Industrial / Millwright' : d.service === 'handyman' ? 'Handyman / home' : (kind.includes('boat') || kind.includes('jet')) ? 'Marine' : 'Mobile mechanic',
-    urgent: f.work === 'Emergency breakdown', sms_opt_in: consent,
+    urgent: f.work === 'Emergency breakdown', sms_opt_in: consent, photos: cleanPhotos(d.photos, 4),
     summary: [f.work, f.vehicle, f.what].filter(Boolean).join(' - '),
     note: `${S.label} request from the website (${lineT(d.page, 100) || '/request/'})\n\n` + lines.join('\n') };
 }
