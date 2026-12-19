@@ -119,3 +119,6 @@ CREATE INDEX IF NOT EXISTS lead_photos_contact ON lead_photos(contact_id);
 CREATE TABLE IF NOT EXISTS expenses (id INTEGER PRIMARY KEY, spent_on TEXT NOT NULL, business TEXT, category TEXT NOT NULL DEFAULT 'other', amount REAL NOT NULL, vendor TEXT, note TEXT, ext_id TEXT UNIQUE, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS expenses_month ON expenses(spent_on);
 -- ALTER TABLE invoices ADD COLUMN stripe_link TEXT; -- the Stripe pay link id made when the invoice is sent
+
+-- Facebook (Meta): leads and Messenger chats already pulled into the CRM, so each lands once.
+CREATE TABLE IF NOT EXISTS meta_links (ext_id TEXT PRIMARY KEY, contact_id INTEGER, last TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));

@@ -514,8 +514,8 @@
   function settings() {
     setTab('settings');
     var tech = ME.role === 'tech', owner = ME.role === 'owner';
-    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings'), textingSettings(), stripeSettings()]).then(function (r) {
-      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4] + r[5];
+    return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings'), textingSettings(), stripeSettings(), metaSettings(), scoutSettings()]).then(function (r) {
+      var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4] + r[6] + r[7] + r[5];
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
@@ -533,7 +533,7 @@
       [].forEach.call(view.querySelectorAll('form.auto'), function (f) {
         f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
       });
-      hookTextingSettings(); hookStripeSettings();
+      hookTextingSettings(); hookStripeSettings(); hookMetaSettings(); hookScoutSettings();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       if (!tech) api('pipelines').then(function (P) {
@@ -919,6 +919,30 @@
         '<form id="stf" class="form"><label>Stripe restricted key<input name="key" type="password" maxlength="300" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'rk_live_...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace key' : 'Connect Stripe') + '</button></form></section>';
     }).catch(function () { return ''; });
   }
+  function metaSettings() {
+    if (ME.role !== 'owner') return Promise.resolve('');
+    return api('meta').then(function (t) {
+      return '<section class="card" id="metacard"><h2>Facebook (Meta)</h2>' +
+        (t.connected ? '<p>Connected to <b>' + esc(t.page || 'your page') + '</b>' + (t.ad_account ? ' and ad account <b>' + esc(t.ad_account) + '</b>' : '') + '. New lead-form leads and page messages land under Leads, checked each time you open Home.</p>' + (t.last ? '<p class="muted small">Last check: ' + esc(t.last) + '</p>' : '') +
+          '<div class="acts"><button class="btn" id="mtsync">Pull from Facebook now</button><button class="btn" id="mtoff">Disconnect Facebook</button></div>' :
+          '<p class="muted small">Paste an access token from Meta to bring in lead-ad leads, page messages and your ad numbers. The CRM only reads. It never posts, replies or spends.</p>' +
+          '<ol class="steps small"><li>Go to developers.facebook.com, tap <b>My Apps</b>, then <b>Create App</b>, and pick <b>Business</b>. Link it to your J&amp;J business.</li>' +
+          '<li>In <b>Meta Business Suite</b>, open <b>Settings</b>, then <b>Users</b>, then <b>System users</b>, and add one called J&amp;J CRM as Admin.</li>' +
+          '<li>Tap <b>Assign assets</b> and give it your J&amp;J Facebook page and your ad account.</li>' +
+          '<li>Tap <b>Generate new token</b>, pick the app, set it to never expire, and tick: pages_show_list, pages_read_engagement, pages_manage_metadata, pages_messaging, leads_retrieval, ads_read.</li>' +
+          '<li>Copy the token and paste it below. Meta shows it once.</li></ol>') +
+        '<form id="mtf" class="form"><label>Meta access token<input name="token" type="password" maxlength="600" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'EA...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace token' : 'Connect Facebook') + '</button></form></section>';
+    }).catch(function () { return ''; });
+  }
+  function hookMetaSettings() {
+    var f = document.getElementById('mtf'); if (!f) return;
+    f.addEventListener('submit', function (e) {
+      e.preventDefault(); var b = formData(f), btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking with Meta...';
+      api('meta', { method: 'PUT', body: b }).then(function (r) { toast('Connected to ' + r.page + (r.sync && r.sync.ok ? ': ' + r.sync.leads + ' leads, ' + r.sync.chats + ' chats' : '')); return settings(); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Connect Facebook'; fail(err); });
+    });
+    var off = document.getElementById('mtoff'); if (off) off.addEventListener('click', function () { if (!confirm('Disconnect Facebook? Leads already pulled stay in the CRM.')) return; api('meta', { method: 'DELETE' }).then(settings).catch(fail); });
+    var sy = document.getElementById('mtsync'); if (sy) sy.addEventListener('click', function () { sy.disabled = true; sy.textContent = 'Pulling...'; api('meta/sync', { method: 'POST' }).then(function (r) { toast(r.ok ? r.leads + ' new leads, ' + r.chats + ' chats with new messages' : r.error, !r.ok); settings(); }).catch(function (e) { sy.disabled = false; fail(e); }); });
+  }
   function hookStripeSettings() {
     var f = document.getElementById('stf'); if (!f) return;
     f.addEventListener('submit', function (e) {
@@ -1169,8 +1193,12 @@
   var AD_ST = [['idea', 'Idea'], ['ready', 'Ready to post'], ['running', 'Running'], ['paused', 'Paused'], ['done', 'Done']];
   function ads() {
     setTab('ads');
-    return api('ads').then(function (d) {
-      view.innerHTML = '<div class="bar"><h1>Facebook and Instagram ads</h1><button class="btn solid sm" id="adnew">+ New campaign</button></div>' +
+    return Promise.all([api('ads'), api('meta/campaigns').catch(function () { return { campaigns: [] }; })]).then(function (rr) {
+      var d = rr[0], mc = rr[1];
+      var live = mc.connected ? '<section class="card list"><h2>Your Meta campaigns, last 30 days</h2>' + (mc.error ? '<p class="muted small">' + esc(mc.error) + '</p>' : '') +
+        (mc.campaigns.map(function (c) { return '<div class="row"><div class="row-main"><b>' + esc(c.name) + '</b><span class="sub">' + esc([String(c.status || '').toLowerCase().replace(/_/g, ' '), c.daily ? money(c.daily) + '/day' : c.lifetime ? money(c.lifetime) + ' total' : '', c.clicks + ' clicks'].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + money(c.spend) + ' spent · ' + c.leads + ' leads' + (c.leads && c.spend ? ' · ' + money(c.spend / c.leads) + ' each' : '') + '</span></div></div>'; }).join('') || (mc.error ? '' : '<p class="muted">No campaigns in ' + esc(mc.account || 'your ad account') + ' yet.</p>')) + '<p class="muted small">Read from Meta. Start, stop and budget changes stay in Meta Ads Manager.</p></section>' :
+        (ME.role === 'owner' ? '<section class="card"><p class="muted small">Connect Facebook in <a href="#/settings">Settings</a> to see your real campaign spend and leads here, and to bring lead-ad leads and page messages into Leads.</p></section>' : '');
+      view.innerHTML = '<div class="bar"><h1>Facebook and Instagram ads</h1><button class="btn solid sm" id="adnew">+ New campaign</button></div>' + live +
         '<p class="muted pad small">Plan each ad here with Jarvis, then post it yourself in Meta Ads Manager. Leads from Facebook or Instagram are counted from the CRM, and you add the spend.</p>' +
         '<section class="card list">' + (d.ads.map(function (a) {
           var leads = a.leads != null ? a.leads : a.crm_leads, cpl = a.spend && leads ? a.spend / leads : null;
@@ -1316,13 +1344,14 @@
     return Promise.all([api('geo/counties?state=' + st), api('scan')]).then(function (rr) {
       var g = rr[0], info = rr[1], picked = null, cats = {}, goal = 'calls';
       view.innerHTML = (hub ? '<div class="bar"><h1>Add leads / Scrape data</h1></div>' +
-          '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet, CSV or paste a list</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add one lead</b><span>A person or business</span></a><a class="bigbtn alt" href="#scmapbar"><b>Scan a county</b><span>Tap the map below</span></a></div>' : '') +
+          '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet, CSV or paste a list</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add one lead</b><span>A person or business</span></a><a class="bigbtn alt" href="#scmapbar"><b>Scan a county</b><span>Tap the map below</span></a></div><section class="card" id="scout"></section>' : '') +
         '<div class="bar" id="scmapbar"><' + (hub ? 'h2' : 'h1') + '>' + (hub ? 'Scan a county' : 'Market scanner') + '</' + (hub ? 'h2' : 'h1') + '><select id="scst" aria-label="State">' + opts(STATES, st) + '</select></div>' +
         '<p class="muted pad small">Tap a county. Jarvis asks what you are looking for, then pulls public business listings into a list you check before anything is added.</p>' +
         '<section class="card scanmap"><svg viewBox="0 0 ' + g.width + ' ' + g.height + '" role="img" aria-label="County map">' + g.counties.map(function (c) { return '<path d="' + c.d + '" data-f="' + c.fips + '" data-n="' + esc(c.name) + '"><title>' + esc(c.name) + '</title></path>'; }).join('') + '</svg>' +
         '<select id="sccounty" aria-label="Or pick a county">' + opts(g.counties.map(function (c) { return [c.fips, c.name + ' County']; }), '', 'Or pick a county from the list') + '</select></section>' +
         '<section class="card" id="scask" hidden></section><section class="card" id="scres" hidden></section>' +
         '<section class="card list"><h2>Past scans</h2>' + (info.scans.map(function (s) { return '<div class="row"><div class="row-main"><b>' + esc(s.county) + ': ' + esc(s.what) + '</b><span class="sub">' + esc(when(s.created_at) + ' · found ' + s.found + (s.added ? ' · added ' + s.added : '')) + '</span></div></div>'; }).join('') || '<p class="muted small">No scans yet.</p>') + '</section>';
+      if (hub) scoutUI(document.getElementById('scout'));
       if (hub) view.insertAdjacentHTML('beforeend', '<section class="card"><h2>Other public lists</h2><p class="small">Florida business filings are public on <a target="_blank" rel="noopener" href="https://dos.fl.gov/sunbiz/">Sunbiz</a>. Your county property appraiser can give you a property list as a spreadsheet; bring either one in with <a href="#/import">Upload leads</a>.</p><p class="muted small">Vehicle registration and DMV records are left out on purpose: federal law (the Driver\'s Privacy Protection Act) bars using them for marketing. Texts only go to people who opted in, so use these lists for calls, mailers, emails and drop-ins.</p></section>');
       var svg = view.querySelector('.scanmap svg'), ask = document.getElementById('scask'), resBox = document.getElementById('scres');
       document.getElementById('scst').addEventListener('change', function (e) { location.hash = (hub ? '#/addleads/' : '#/scan/') + e.target.value; });
@@ -1376,6 +1405,65 @@
       [].forEach.call(svg.querySelectorAll('path'), function (p) { p.addEventListener('click', function () { pick(p.getAttribute('data-f')); }); });
       document.getElementById('sccounty').addEventListener('change', function (e) { if (e.target.value) pick(e.target.value); });
     });
+  }
+
+  // ---------- Scout: Google search for public business listings ----------
+  function scoutUI(box) {
+    if (!box) return;
+    var IND = /factor|mill|plant|food|meat|seafood|brewer|distill|manufactur|warehouse|industrial|processing|packing/i;
+    api('scout').then(function (st) {
+      if (!st.connected) {
+        box.innerHTML = '<h2>Scout: search Google</h2><p class="muted small">Scout searches Google Maps business listings for you, like "sawmills in Polk County" or "marinas in Pinellas". It needs a Google key first.</p>' + (ME.role === 'owner' ? '<a class="btn" href="#/settings">Set up Google in Settings</a>' : '<p class="muted small">Ask Jaden to connect Google in Settings.</p>');
+        return;
+      }
+      var last = null, picked = [];
+      box.innerHTML = '<h2>Scout: search Google</h2><div class="jarvis-ask"><b class="nk">Scout</b><p>What are you looking for? Say it in plain words, like "food processing plants near Tampa" or "boat dealers in Pinellas".</p></div>' +
+        '<form id="scoutf" class="form"><input name="q" maxlength="200" required placeholder="What should I find?"><button class="btn solid" type="submit">Search Google</button></form>' +
+        '<div id="scoutres"></div><p class="muted small">Public business listings from Google Maps only. ' + st.used + ' of ' + st.free + ' free searches used this month. Scout stops at the free limit.</p>';
+      var res = document.getElementById('scoutres');
+      function show(r, more) {
+        last = r; if (!more) picked = [];
+        var start = picked.length; picked = picked.concat(r.results);
+        var html = picked.map(function (x, i) {
+          return '<label class="srow"><input type="checkbox" data-sc="' + i + '"' + (!x.in_crm && (x.phone || x.website) ? ' checked' : '') + (x.in_crm ? ' disabled' : '') + '><span><b>' + esc(x.name) + (x.in_crm ? ' (already in the CRM)' : '') + '</b><small>' + esc([x.category, x.address, x.phone, x.website].filter(Boolean).join(' · ')) + '</small></span></label>';
+        }).join('');
+        res.innerHTML = '<p class="small">Searched Google for <b>' + esc(r.query) + '</b>: ' + picked.length + ' found.</p>' + (picked.length ? '<div class="scanlist">' + html + '</div>' : '<p class="muted">Nothing found. Try other words or a bigger area.</p>') +
+          '<div class="acts">' + (r.next ? '<button class="btn" id="scmore">Show 20 more</button>' : '') + (picked.length ? '<button class="btn solid" id="scadd2">Add the ticked ones to Prospects</button>' : '') + '</div>';
+        var mo = document.getElementById('scmore');
+        if (mo) mo.addEventListener('click', function () { mo.disabled = true; mo.textContent = 'Searching...'; api('scout/search', { method: 'POST', body: { page_token: r.next, query: r.query } }).then(function (x) { show(x, true); }).catch(function (e) { mo.disabled = false; mo.textContent = 'Show 20 more'; fail(e); }); });
+        var ad = document.getElementById('scadd2');
+        if (ad) ad.addEventListener('click', function () {
+          var rows = [].filter.call(res.querySelectorAll('[data-sc]'), function (b) { return b.checked; }).map(function (b) {
+            var x = picked[+b.getAttribute('data-sc')], ind = IND.test(x.category + ' ' + x.name + ' ' + (x.types || []).join(' '));
+            return { name: x.name, company: x.name, phone: x.phone, address: x.address, service: ind ? 'Industrial / Millwright' : '', business: ind ? 'J&J Industrial Worx' : 'J&J Coastal', details: [x.category, x.website, x.maps].filter(Boolean).join(' · ') };
+          });
+          if (!rows.length) { toast('Tick at least one.', true); return; }
+          ad.disabled = true;
+          api('contacts/import', { method: 'POST', body: { rows: rows, status: 'prospect', source: 'Google (Scout)' } }).then(function (d) {
+            res.innerHTML = '<h3>Added ' + d.added + ' to Prospects</h3><p>' + (d.dupes ? d.dupes + ' were already in the CRM, so I skipped them. ' : '') + 'They are under Leads, then Prospects, and stay off the pipeline until they answer.</p><div class="acts"><a class="btn solid" href="#/calls/prospects">Open the call list</a><a class="btn" href="#/leads/prospect">See Prospects</a></div>';
+          }).catch(function (e) { ad.disabled = false; fail(e); });
+        });
+      }
+      document.getElementById('scoutf').addEventListener('submit', function (e) {
+        e.preventDefault(); var q = e.target.q.value.trim(), btn = e.target.querySelector('button'); btn.disabled = true; btn.textContent = 'Scout is searching...';
+        api('scout/search', { method: 'POST', body: { q: q } }).then(function (r) { btn.disabled = false; btn.textContent = 'Search Google'; show(r); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Search Google'; fail(err); });
+      });
+    }).catch(function () { box.remove(); });
+  }
+  function scoutSettings() {
+    if (ME.role !== 'owner') return Promise.resolve('');
+    return api('scout').then(function (t) {
+      return '<section class="card"><h2>Google search (Scout)</h2>' + (t.connected ? '<p>Connected. ' + t.used + ' of ' + t.free + ' free searches used this month. Scout stops at the free limit, so it stays free.</p><button class="btn" id="gkoff">Disconnect Google</button>' :
+        '<p class="muted small">Scout uses Google\'s official Places search. Google gives 1,000 searches a month free (each search brings back up to 20 businesses), then charges $35 per 1,000. Scout stops at 1,000.</p>' +
+        '<ol class="steps small"><li>Go to console.cloud.google.com and make a project called J&amp;J CRM.</li><li>Open <b>Billing</b> and link a payment method. Google needs one even for the free searches.</li><li>Open <b>APIs and services</b>, then <b>Library</b>, search for <b>Places API (New)</b> and tap <b>Enable</b>.</li><li>Open <b>Credentials</b>, tap <b>Create credentials</b>, then <b>API key</b>. Tap the key, set <b>API restrictions</b> to Places API (New) only, and save.</li><li>Copy the key and paste it below.</li></ol>') +
+        '<form id="gkf" class="form"><label>Google API key<input name="key" type="password" maxlength="120" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'AIza...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace key' : 'Connect Google') + '</button></form></section>';
+    }).catch(function () { return ''; });
+  }
+  function hookScoutSettings() {
+    var f = document.getElementById('gkf'); if (!f) return;
+    f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f), btn = f.querySelector('button'); btn.disabled = true; btn.textContent = 'Checking with Google...';
+      api('scout', { method: 'PUT', body: b }).then(function () { toast('Google connected. Scout is ready on Add leads.'); return settings(); }).catch(function (err) { btn.disabled = false; btn.textContent = 'Connect Google'; fail(err); }); });
+    var off = document.getElementById('gkoff'); if (off) off.addEventListener('click', function () { if (!confirm('Disconnect Google?')) return; api('scout', { method: 'DELETE' }).then(settings).catch(fail); });
   }
 
   // ---------- time, reports, reviews ----------

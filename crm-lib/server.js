@@ -261,7 +261,7 @@ const csvCell = (v) => {
   return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 
-async function api(req, db, user, parts, url, env) {
+async function api(req, db, user, parts, url, env, context) {
   const m = req.method;
   const [res, idStr, sub] = parts;
   const id = idStr && /^\d+$/.test(idStr) ? Number(idStr) : null;
@@ -286,6 +286,7 @@ async function api(req, db, user, parts, url, env) {
     return json({ ok: true, tech: true, jobs: rows.results });
   }
   if (res === 'dashboard' && m === 'GET') {
+    if (context && context.waitUntil) context.waitUntil(metaSync(db, env, false).catch(() => {}));
     const today = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET();
     await queueDayBefore(db, today).catch(() => {});
     const biz = bizParam(url);
@@ -634,6 +635,95 @@ async function api(req, db, user, parts, url, env) {
     return json({ ok: true, people: people.results, jobs: jobs.results });
   }
 
+  if (res === 'scout') {
+    if (isTech) return deny();
+    const month = todayET().slice(0, 7), countKey = 'scout_count_' + month;
+    const used = Number(((await db.prepare('SELECT value FROM settings WHERE key = ?').bind(countKey).first()) || {}).value || 0);
+    if (!idStr && m === 'GET') return json({ ok: true, connected: !!(await googleKey(db, env)), used, free: SCOUT_FREE });
+    if (!idStr && m === 'PUT') {
+      if (!isOwner) return json({ ok: false, error: 'Only the owner can connect Google.' }, 403);
+      const key = oneLine(body.key, 120);
+      if (!/^AIza[0-9A-Za-z_-]{20,}$/.test(key)) return json({ ok: false, error: 'Paste the API key from Google Cloud. It starts with AIza.' }, 400);
+      const t = await placesSearch(key, { textQuery: 'hardware store in Madeira Beach, Florida', pageSize: 1 });
+      if (!t.ok) return json({ ok: false, error: 'Google did not accept that key: ' + (t.error || 'try again') + '. Check that Places API (New) is turned on and billing is linked.' }, 400);
+      await db.batch([setKV(db, 'google_key', await seal(db, env, key)), setKV(db, countKey, String(used + 1))]);
+      return json({ ok: true });
+    }
+    if (!idStr && m === 'DELETE') { if (!isOwner) return deny(); await db.prepare("DELETE FROM settings WHERE key = 'google_key'").run(); return json({ ok: true }); }
+    if (idStr === 'search' && m === 'POST') {
+      const key = await googleKey(db, env);
+      if (!key) return json({ ok: false, error: 'Connect Google in Settings first.' }, 400);
+      if (used >= SCOUT_FREE) return json({ ok: false, error: `You have used this month's ${SCOUT_FREE} free Google searches, so Scout is paused until next month to keep it free.` }, 400);
+      const ask = oneLine(body.q, 200);
+      const token = oneLine(body.page_token, 600);
+      let query = oneLine(body.query, 200);
+      if (!token) {
+        if (ask.length < 3) return json({ ok: false, error: 'Tell Scout what to look for.' }, 400);
+        query = ask;
+        if (env.AI) {
+          try {
+            const out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [
+              { role: 'system', content: 'You turn a contractor\'s request into one Google Maps business search. Reply with only the search text, under 12 words, naming the kind of business and the place. If no place is given, use Pinellas County, Florida. Only businesses, never people or personal records.' },
+              { role: 'user', content: ask }], max_tokens: 40, temperature: 0.2 });
+            const q = oneLine(String((out && out.response) || '').replace(/^["']|["']$/g, ''), 160);
+            if (q.length >= 3) query = q;
+          } catch {}
+        }
+      }
+      const r = await placesSearch(key, token ? { textQuery: query, pageSize: 20, pageToken: token } : { textQuery: query, pageSize: 20 });
+      await setKV(db, countKey, String(used + 1)).run();
+      if (!r.ok) return json({ ok: false, error: 'Google search failed: ' + (r.error || 'try again') }, 502);
+      const phones = new Set((await db.prepare("SELECT phone FROM contacts WHERE phone IS NOT NULL AND phone <> ''").all()).results.map((x) => String(x.phone).replace(/\D/g, '').slice(-10)));
+      const results = (r.data.places || []).filter((p) => p.businessStatus !== 'CLOSED_PERMANENTLY').map((p) => {
+        const ph = (p.nationalPhoneNumber || '').replace(/\D/g, '').slice(-10);
+        return { name: (p.displayName && p.displayName.text) || '', address: p.formattedAddress || '', phone: p.nationalPhoneNumber || '', website: p.websiteUri || '', category: (p.primaryTypeDisplayName && p.primaryTypeDisplayName.text) || '', types: p.types || [], maps: p.googleMapsUri || '', in_crm: ph.length === 10 && phones.has(ph) };
+      });
+      return json({ ok: true, query, results, next: r.data.nextPageToken || null, used: used + 1, free: SCOUT_FREE });
+    }
+  }
+  if (res === 'meta') {
+    if (isTech) return deny();
+    if (!idStr && m === 'GET') {
+      const c = await metaConf(db, env);
+      return json({ ok: true, connected: !!c, page: c ? c.pageName : '', page_id: c ? c.pageId : '', ad_account: c ? c.adName : '', last: c ? c.last : '' });
+    }
+    if (!isOwner && m !== 'GET' && idStr !== 'sync') return json({ ok: false, error: 'Only the owner can connect Facebook.' }, 403);
+    if (!idStr && m === 'PUT') {
+      const tok = oneLine(body.token, 600);
+      if (!/^EA[A-Za-z0-9]+$/.test(tok)) return json({ ok: false, error: 'Paste the access token from Meta. It starts with EA.' }, 400);
+      const me = await graph(tok, '/me', { fields: 'id,name' });
+      if (!me.ok) return json({ ok: false, error: 'Meta did not accept that token: ' + (me.error || 'try again') }, 400);
+      const pages = await graph(tok, '/me/accounts', { fields: 'id,name,access_token', limit: '50' });
+      const list = (pages.data.data || []).filter((p) => p.access_token);
+      if (!list.length) return json({ ok: false, error: 'That token cannot see any Facebook page. Give it your J&J page and the pages permissions, then make the token again.' }, 400);
+      const want = oneLine(body.page_id, 40);
+      const page = list.find((p) => p.id === want) || list.find((p) => /j\s*&\s*j|coastal/i.test(p.name)) || list[0];
+      const ads = await graph(tok, '/me/adaccounts', { fields: 'id,name', limit: '25' });
+      const ad = (ads.data.data || [])[0];
+      await db.batch([
+        setKV(db, 'meta_token', await seal(db, env, tok)), setKV(db, 'meta_page_token', await seal(db, env, page.access_token)),
+        setKV(db, 'meta_page_id', page.id), setKV(db, 'meta_page_name', page.name), setKV(db, 'meta_ad_account', ad ? ad.id : ''), setKV(db, 'meta_ad_name', ad ? ad.name : ''),
+        db.prepare("DELETE FROM settings WHERE key = 'meta_synced_at'"),
+      ]);
+      const r = await metaSync(db, env, true);
+      return json({ ok: true, page: page.name, pages: list.map((p) => ({ id: p.id, name: p.name })), ad_account: ad ? ad.name : '', sync: r });
+    }
+    if (!idStr && m === 'DELETE') { await db.prepare("DELETE FROM settings WHERE key LIKE 'meta_%'").run(); return json({ ok: true }); }
+    if (idStr === 'sync' && m === 'POST') return json(await metaSync(db, env, true));
+    if (idStr === 'campaigns' && m === 'GET') {
+      const c = await metaConf(db, env);
+      if (!c || !c.adAccount) return json({ ok: true, campaigns: [], connected: !!c });
+      const r = await graph(c.token, `/${c.adAccount}/campaigns`, { fields: 'id,name,status,effective_status,objective,daily_budget,lifetime_budget,insights.date_preset(last_30d){spend,impressions,clicks,actions}', limit: '50' });
+      if (!r.ok) return json({ ok: true, connected: true, error: 'Could not read your ad campaigns: ' + r.error, campaigns: [] });
+      const camps = (r.data.data || []).map((x) => {
+        const ins = (x.insights && x.insights.data && x.insights.data[0]) || {};
+        const leadAct = (ins.actions || []).find((a) => /lead/.test(a.action_type));
+        return { id: x.id, name: x.name, status: x.effective_status || x.status, objective: x.objective, daily: x.daily_budget ? Number(x.daily_budget) / 100 : null, lifetime: x.lifetime_budget ? Number(x.lifetime_budget) / 100 : null,
+          spend: ins.spend ? Number(ins.spend) : 0, impressions: Number(ins.impressions || 0), clicks: Number(ins.clicks || 0), leads: leadAct ? Number(leadAct.value) : 0 };
+      });
+      return json({ ok: true, connected: true, account: c.adName, campaigns: camps });
+    }
+  }
   if (res === 'stripe') {
     if (!isOwner) return json({ ok: false, error: 'Only the owner can set up payments.' }, 403);
     if (!idStr && m === 'GET') {
@@ -2159,7 +2249,7 @@ export async function handle(context) {
   if (path === '' || path === '/index.html') return text(APP_HTML, 'text/html; charset=utf-8');
   if (path === '/app.js') return text(APP_JS, 'text/javascript; charset=utf-8');
   if (isApi) {
-    try { return await api(req, db, user, path.slice(5).split('/'), url, env); }
+    try { return await api(req, db, user, path.slice(5).split('/'), url, env, context); }
     catch (e) { console.log('crm api error', e && e.message); return json({ ok: false, error: 'Something went wrong. Try again.' }, 500); }
   }
   return redirect('/crm/');
@@ -2284,4 +2374,103 @@ async function stripeWebhook(req, db, env) {
     await stripeMarkPaid(db, inv, s);
   }
   return new Response('ok');
+}
+
+
+// ---------- Facebook (Meta): read-only pull of lead-ad leads, page messages and ad campaign numbers ----------
+const GRAPH = 'https://graph.facebook.com';
+async function graph(token, path, params) {
+  const qs = new URLSearchParams({ ...(params || {}), access_token: token }).toString();
+  try {
+    const r = await fetch(`${GRAPH}${path}${path.includes('?') ? '&' : '?'}${qs}`);
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok && !data.error, status: r.status, data, error: data && data.error ? data.error.message : null };
+  } catch { return { ok: false, status: 0, data: {}, error: 'Facebook did not answer.' }; }
+}
+async function metaConf(db, env) {
+  const rows = await db.prepare("SELECT key, value FROM settings WHERE key IN ('meta_token','meta_page_token','meta_page_id','meta_page_name','meta_ad_account','meta_ad_name','meta_synced_at','meta_last')").all();
+  const o = {}; for (const r of rows.results) o[r.key] = r.value;
+  if (!o.meta_token) return null;
+  try {
+    return { token: await unseal(db, env, o.meta_token), pageToken: o.meta_page_token ? await unseal(db, env, o.meta_page_token) : null, pageId: o.meta_page_id || null, pageName: o.meta_page_name || '', adAccount: o.meta_ad_account || null, adName: o.meta_ad_name || '', syncedAt: o.meta_synced_at || null, last: o.meta_last || '' };
+  } catch { return null; }
+}
+const setKV = (db, k, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v);
+async function metaSync(db, env, force) {
+  const c = await metaConf(db, env);
+  if (!c || !c.pageId || !c.pageToken) return { ok: false, error: 'Facebook is not connected.' };
+  if (!force && c.syncedAt && Date.now() - Number(c.syncedAt) < 600000) return { ok: true, skipped: true };
+  await setKV(db, 'meta_synced_at', String(Date.now())).run();
+  let leads = 0, chats = 0; const problems = [];
+  // Lead ad forms
+  const forms = await graph(c.pageToken, `/${c.pageId}/leadgen_forms`, { fields: 'id,name', limit: '50' });
+  if (!forms.ok) problems.push('lead forms: ' + forms.error);
+  for (const f of (forms.data.data || []).slice(0, 25)) {
+    const lr = await graph(c.pageToken, `/${f.id}/leads`, { fields: 'id,created_time,field_data,ad_name,campaign_name', limit: '50' });
+    if (!lr.ok) { problems.push('leads: ' + lr.error); continue; }
+    for (const L of lr.data.data || []) {
+      const ext = 'lead:' + L.id;
+      if (await db.prepare('SELECT 1 FROM meta_links WHERE ext_id = ?').bind(ext).first()) continue;
+      const fd = {}; for (const x of L.field_data || []) fd[String(x.name).toLowerCase()] = (x.values || []).join(', ');
+      const pick = (...ks) => { for (const k of ks) if (fd[k]) return fd[k]; return ''; };
+      const name = pick('full_name', 'name') || [pick('first_name'), pick('last_name')].filter(Boolean).join(' ') || 'Facebook lead';
+      const lines = Object.entries(fd).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`);
+      const cid = await saveLead(env, { name: name.slice(0, 120), phone: pick('phone_number', 'phone'), email: pick('email'), address: [pick('street_address'), pick('city'), pick('zip_code', 'post_code')].filter(Boolean).join(', '),
+        company: pick('company_name'), source: 'Facebook', noText: true,
+        summary: `Facebook lead form: ${f.name || ''}`.slice(0, 500),
+        note: `Lead from Facebook form "${f.name || ''}"${L.campaign_name ? ` (campaign ${L.campaign_name})` : ''}, ${String(L.created_time || '').slice(0, 10)}\n\n${lines.join('\n')}`.slice(0, 6000) });
+      await db.prepare('INSERT OR IGNORE INTO meta_links (ext_id, contact_id) VALUES (?, ?)').bind(ext, cid || null).run();
+      if (cid) leads++;
+    }
+  }
+  // Page messages (Messenger)
+  const conv = await graph(c.pageToken, `/${c.pageId}/conversations`, { fields: 'id,updated_time,participants,messages.limit(5){id,message,from,created_time}', limit: '25' });
+  if (!conv.ok) problems.push('messages: ' + conv.error);
+  for (const cv of conv.data.data || []) {
+    const person = ((cv.participants && cv.participants.data) || []).find((p) => p.id !== c.pageId);
+    if (!person) continue;
+    const msgs = ((cv.messages && cv.messages.data) || []).slice().reverse();
+    const ext = 'conv:' + cv.id;
+    const link = await db.prepare('SELECT contact_id, last FROM meta_links WHERE ext_id = ?').bind(ext).first();
+    const fresh = link ? msgs.filter((x) => x.created_time > (link.last || '')) : msgs;
+    if (!fresh.length) continue;
+    const text = fresh.map((x) => `${x.from && x.from.id === c.pageId ? 'You' : (x.from && x.from.name) || 'Them'}: ${x.message || '(photo or sticker)'}`).join('\n');
+    const newest = msgs[msgs.length - 1].created_time;
+    let cid = link && link.contact_id;
+    if (cid && await db.prepare('SELECT id FROM contacts WHERE id = ?').bind(cid).first()) {
+      await db.batch([
+        db.prepare('INSERT INTO notes (contact_id, body, author) VALUES (?, ?, ?)').bind(cid, `Facebook message:\n${text}`.slice(0, 6000), 'Facebook'),
+        db.prepare("UPDATE contacts SET follow_up = ?, updated_at = datetime('now') WHERE id = ?").bind(todayET(), cid),
+        db.prepare('UPDATE meta_links SET last = ? WHERE ext_id = ?').bind(newest, ext),
+      ]);
+    } else {
+      cid = await saveLead(env, { name: (person.name || 'Facebook message').slice(0, 120), source: 'Facebook', noText: true, summary: (fresh[fresh.length - 1].message || '').slice(0, 300), note: `Facebook message to ${c.pageName || 'your page'}:\n${text}`.slice(0, 6000) });
+      await db.prepare('INSERT INTO meta_links (ext_id, contact_id, last) VALUES (?, ?, ?) ON CONFLICT(ext_id) DO UPDATE SET contact_id = excluded.contact_id, last = excluded.last').bind(ext, cid || null, newest).run();
+    }
+    chats++;
+  }
+  const summary = `${leads} new lead${leads === 1 ? '' : 's'}, ${chats} chat${chats === 1 ? '' : 's'} with new messages`;
+  await setKV(db, 'meta_last', `${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC: ${summary}${problems.length ? '. Could not read ' + problems.join('; ') : ''}`.slice(0, 600)).run();
+  return { ok: true, leads, chats, problems };
+}
+
+
+// ---------- Scout: Google Places (official API) search for public business listings ----------
+const SCOUT_FREE = 1000;
+async function googleKey(db, env) {
+  const row = await db.prepare("SELECT value FROM settings WHERE key = 'google_key'").first();
+  if (!row) return null;
+  try { return await unseal(db, env, row.value); } catch { return null; }
+}
+async function placesSearch(key, body) {
+  try {
+    const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key,
+        'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.websiteUri,places.primaryTypeDisplayName,places.types,places.googleMapsUri,places.businessStatus,nextPageToken' },
+      body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    return { ok: r.ok, status: r.status, data, error: data && data.error ? data.error.message : null };
+  } catch { return { ok: false, status: 0, data: {}, error: 'Google did not answer.' }; }
 }

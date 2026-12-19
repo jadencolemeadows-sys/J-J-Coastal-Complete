@@ -40,7 +40,7 @@ export async function saveLead(env, lead) {
       await db.prepare("UPDATE contacts SET sms_opt_in = 1, sms_opt_at = datetime('now'), sms_opt_source = ? WHERE id = ? AND (sms_opt_in IS NULL OR sms_opt_in <> 0)")
         .bind(lead.sms_opt_source || 'Website form checkbox', id).run();
     }
-    if (!existing) await queueText(db, 'new_lead', id, null, today);
+    if (!existing && !lead.noText) await queueText(db, 'new_lead', id, null, today);
     return id;
   } catch (e) {
     console.log('crm saveLead failed', e && e.message);
