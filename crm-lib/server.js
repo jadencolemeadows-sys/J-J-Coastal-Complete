@@ -84,7 +84,7 @@ export function bizFor(service) { return /industrial|millwright|welding|fabricat
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo'];
+const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
@@ -557,6 +557,15 @@ async function api(req, db, user, parts, url, env) {
     }
   }
 
+  if (res === 'transcribe' && m === 'POST') {
+    const b64s = String(body.audio || '');
+    if (!b64s || b64s.length > 7000000 || !/^[A-Za-z0-9+/=]+$/.test(b64s)) return json({ ok: false, error: 'That recording was too long. Try a shorter one.' }, 400);
+    if (!env.AI) return json({ ok: false, error: 'Voice typing is not switched on yet.' }, 503);
+    try {
+      const out = await env.AI.run('@cf/openai/whisper', { audio: [...unb64(b64s)] });
+      return json({ ok: true, text: clip(out && out.text, 4000) });
+    } catch { return json({ ok: false, error: 'Could not hear that. Try again.' }, 502); }
+  }
   if (res === 'tasks') {
     const mine = isTech ? ' AND t.created_by = ' + Number(user.id) : '';
     if (!id && m === 'GET') {

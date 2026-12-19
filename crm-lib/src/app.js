@@ -1082,6 +1082,65 @@
       rd.readAsDataURL(file);
     });
   }
+  // ---------- voice to text: a mic on every text box ----------
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  var micBusy = null;
+  function insertText(el, t) {
+    t = String(t || '').trim(); if (!t) return;
+    var v = el.value, sep = v && !/\s$/.test(v) ? ' ' : '';
+    el.value = (v + sep + t).slice(0, el.maxLength > 0 ? el.maxLength : 100000);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.focus();
+  }
+  function micStop() { if (micBusy) { try { micBusy.stop(); } catch (e) {} } }
+  function micStart(el, btn) {
+    if (micBusy) { micStop(); return; }
+    var done = function () { micBusy = null; btn.classList.remove('on'); btn.setAttribute('aria-label', 'Talk instead of typing'); };
+    btn.classList.add('on'); btn.setAttribute('aria-label', 'Stop listening');
+    if (SR) {
+      var r = new SR(); r.lang = 'en-US'; r.interimResults = false; r.continuous = true;
+      r.onresult = function (e) { for (var i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) insertText(el, e.results[i][0].transcript); };
+      r.onerror = function (e) { if (e.error === 'not-allowed') toast('Allow the microphone for this site to talk instead of type.', true); };
+      r.onend = done;
+      micBusy = { stop: function () { r.stop(); } };
+      try { r.start(); } catch (e) { done(); }
+      return;
+    }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { done(); toast('Voice typing is not available in this browser. Use the mic on your keyboard.', true); return; }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      var rec = new MediaRecorder(stream), chunks = [];
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function () {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (!blob.size) { done(); return; }
+        btn.classList.add('wait');
+        var rd = new FileReader();
+        rd.onload = function () {
+          api('transcribe', { method: 'POST', body: { audio: String(rd.result).split(',')[1] || '' } }).then(function (x) { insertText(el, x.text); }).catch(fail).then(function () { btn.classList.remove('wait'); done(); });
+        };
+        rd.readAsDataURL(blob);
+      };
+      micBusy = { stop: function () { if (rec.state !== 'inactive') rec.stop(); } };
+      rec.start();
+      setTimeout(function () { if (micBusy && rec.state === 'recording') rec.stop(); }, 120000);
+    }).catch(function () { done(); toast('Allow the microphone for this site to talk instead of type.', true); });
+  }
+  function addMics(root) {
+    [].forEach.call((root || document).querySelectorAll('textarea, input[type=search], input[name=q], input[name=title], input[name=description], #scwords'), function (el) {
+      if (el.disabled || el.readOnly || el.getAttribute('data-mic') || el.type === 'password' || el.type === 'date') return;
+      el.setAttribute('data-mic', '1');
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mic'; b.setAttribute('aria-label', 'Talk instead of typing'); b.title = 'Talk instead of typing';
+      b.innerHTML = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-2.08A7 7 0 0 0 19 12h-2z"/></svg>';
+      b.addEventListener('click', function (e) { e.preventDefault(); micStart(el, b); });
+      var wrap = document.createElement('span'); wrap.className = 'micwrap' + (el.tagName === 'TEXTAREA' ? ' ta' : '');
+      el.parentNode.insertBefore(wrap, el); wrap.appendChild(el); wrap.appendChild(b);
+    });
+  }
+  if (window.MutationObserver) new MutationObserver(function () { addMics(view); }).observe(view, { childList: true, subtree: true });
+  window.addEventListener('hashchange', micStop);
+
   // ---------- Meta ads planner ----------
   var AD_ST = [['idea', 'Idea'], ['ready', 'Ready to post'], ['running', 'Running'], ['paused', 'Paused'], ['done', 'Done']];
   function ads() {
