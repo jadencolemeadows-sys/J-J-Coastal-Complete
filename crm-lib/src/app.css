@@ -212,3 +212,5 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .subtabs a.on{background:var(--teal);border-color:var(--teal);color:#fff}
 .subtabs+#view{padding-top:.6rem}
 @media(min-width:900px){.subtabs{margin-left:240px;margin-right:auto;max-width:980px;padding:1.25rem 2rem 0}.subtabs+#view{padding-top:.75rem}}
+
+.trk .row-main .sub+.sub{color:var(--text)}

@@ -119,7 +119,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/time" data-tab="team">Team</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Team</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -208,7 +208,7 @@ function newResetCode() {
 
 // ---------- data API (signed in only) ----------
 const CONTACT_COLS = 'id, kind, status, won_at, sms_opt_in, sms_opt_at, sms_opt_source, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at';
-const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.checklist, j.assigned_to, (SELECT name FROM users WHERE id = j.assigned_to) AS assigned_name, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
+const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.checklist, j.assigned_to, (SELECT name FROM users WHERE id = j.assigned_to) AS assigned_name, j.enroute_at, j.enroute_by, (SELECT COALESCE(name, username) FROM users WHERE id = j.enroute_by) AS enroute_name, j.arrived_at, j.eta_min, j.eta_mi, j.eta_src, j.eta_calc_at, j.geo_lat, j.geo_lng, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
 
 function contactFields(d, partial) {
   const out = {};
@@ -627,8 +627,19 @@ async function api(req, db, user, parts, url, env, context) {
       if (!u || !u.loc_consent_at || !open) { await db.prepare('DELETE FROM user_locations WHERE user_id = ?').bind(user.id).run(); return json({ ok: true, tracking: false }); }
       await db.prepare("INSERT INTO user_locations (user_id, lat, lng, acc, job_id, at) VALUES (?, ?, ?, ?, ?, datetime('now')) ON CONFLICT(user_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, acc = excluded.acc, job_id = excluded.job_id, at = excluded.at")
         .bind(user.id, Math.round(lat * 1e5) / 1e5, Math.round(lng * 1e5) / 1e5, acc, open.job_id).run();
+      try { await updateEta(db, env, open.job_id, user.id, lat, lng); } catch {}
       return json({ ok: true, tracking: true });
     }
+  }
+  if (res === 'tracker' && m === 'GET') {
+    if (isTech) return deny();
+    const today = todayET();
+    const [jobs, people] = await db.batch([
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (j.scheduled_for = ?1 AND j.status IN ('scheduled','in_progress','done')) OR (j.enroute_at IS NOT NULL AND j.enroute_at >= datetime('now','-18 hours')) ORDER BY CASE WHEN j.enroute_at IS NOT NULL AND j.arrived_at IS NULL THEN 0 WHEN j.status = 'done' THEN 2 ELSE 1 END, j.start_time, j.id`).bind(today),
+      db.prepare(`SELECT u.id, COALESCE(u.name, u.username) AS name, u.loc_consent_at, l.lat, l.lng, l.at, t.job_id AS clock_job FROM users u LEFT JOIN time_entries t ON t.user_id = u.id AND t.ended_at IS NULL LEFT JOIN user_locations l ON l.user_id = u.id AND t.id IS NOT NULL ORDER BY u.id`),
+    ]);
+    const routes = !!(await db.prepare("SELECT value FROM settings WHERE key = 'google_key'").first());
+    return json({ ok: true, jobs: jobs.results, people: people.results, routes });
   }
   if (res === 'team-map' && m === 'GET') {
     if (isTech) return deny();
@@ -1517,6 +1528,31 @@ async function api(req, db, user, parts, url, env, context) {
         return json({ ok: true, text: textOut });
       }
       if (pid && m === 'DELETE') { await db.prepare('DELETE FROM job_photos WHERE id = ? AND job_id = ?').bind(pid, id).run(); return json({ ok: true }); }
+    }
+    if (id && sub === 'trip' && m === 'POST') {
+      // On my way / I'm here. Going starts the job timer, so location is shared only while clocked in (with consent).
+      const jb = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(id).first();
+      if (!jb) return json({ ok: false, error: 'Not found' }, 404);
+      if (body.action === 'go') {
+        const open = await db.prepare('SELECT id, job_id FROM time_entries WHERE user_id = ? AND ended_at IS NULL').bind(user.id).first();
+        const stmts = [];
+        if (open && open.job_id !== id) stmts.push(db.prepare("UPDATE time_entries SET ended_at = datetime('now'), minutes = MAX(1, CAST(ROUND((julianday('now') - julianday(started_at)) * 1440) AS INTEGER)) WHERE id = ?").bind(open.id));
+        if (!open || open.job_id !== id) stmts.push(db.prepare("INSERT INTO time_entries (job_id, user_id, note) VALUES (?, ?, 'Drive')").bind(id, user.id));
+        stmts.push(db.prepare("UPDATE jobs SET enroute_at = datetime('now'), enroute_by = ?, arrived_at = NULL, eta_min = NULL, eta_mi = NULL, eta_src = NULL, eta_calc_at = NULL, updated_at = datetime('now') WHERE id = ?").bind(user.id, id));
+        await db.batch(stmts);
+        await geocodeJob(db, jb);
+        const u = await db.prepare('SELECT loc_consent_at FROM users WHERE id = ?').bind(user.id).first();
+        return json({ ok: true, needs_consent: !(u && u.loc_consent_at) });
+      }
+      if (body.action === 'here') {
+        await db.prepare("UPDATE jobs SET arrived_at = COALESCE(arrived_at, datetime('now')), enroute_at = COALESCE(enroute_at, datetime('now')), enroute_by = COALESCE(enroute_by, ?), eta_min = 0, status = CASE WHEN status = 'scheduled' THEN 'in_progress' ELSE status END, updated_at = datetime('now') WHERE id = ?").bind(user.id, id).run();
+        return json({ ok: true });
+      }
+      if (body.action === 'cancel') {
+        await db.prepare("UPDATE jobs SET enroute_at = NULL, enroute_by = NULL, arrived_at = NULL, eta_min = NULL, eta_mi = NULL, eta_src = NULL, eta_calc_at = NULL WHERE id = ?").bind(id).run();
+        return json({ ok: true });
+      }
+      return json({ ok: false, error: 'Bad request' }, 400);
     }
     if (id && sub === 'clock' && m === 'POST') {
       const jb = await db.prepare('SELECT id, contact_id, title FROM jobs WHERE id = ?').bind(id).first();
@@ -2479,4 +2515,75 @@ async function placesSearch(key, body) {
     const data = await r.json().catch(() => ({}));
     return { ok: r.ok, status: r.status, data, error: data && data.error ? data.error.message : null };
   } catch { return { ok: false, status: 0, data: {}, error: 'Google did not answer.' }; }
+}
+
+// ---- Job tracker: where the job is, and how long until the tech gets there ----
+function kmBetween(a, b, c, d) {
+  const R = 6371, r = Math.PI / 180, x = (c - a) * r, y = (d - b) * r;
+  const h = Math.sin(x / 2) ** 2 + Math.cos(a * r) * Math.cos(c * r) * Math.sin(y / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+// Free estimate: straight line times a road factor, at town or highway speed, plus a few minutes to park.
+function roughEta(km) {
+  const mi = km * 1.3 / 1.609;
+  const mph = mi > 20 ? 50 : mi > 6 ? 38 : 28;
+  return { min: Math.max(1, Math.round(mi / mph * 60 + 3)), mi: Math.round(mi * 10) / 10 };
+}
+async function geocodeJob(db, j) {
+  const addr = String(j.location || j.contact_address || '').trim();
+  if (!addr) return null;
+  if (j.geo_lat != null && j.geo_for === addr) return { lat: j.geo_lat, lng: j.geo_lng };
+  const cur = await db.prepare('SELECT geo_lat, geo_lng, geo_for FROM jobs WHERE id = ?').bind(j.id).first();
+  if (cur && cur.geo_lat != null && cur.geo_for === addr) return { lat: cur.geo_lat, lng: cur.geo_lng };
+  let hit = null;
+  try {
+    // US Census Bureau geocoder: free, no key. Only the job address is sent.
+    const u = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?benchmark=Public_AR_Current&format=json&address=' + encodeURIComponent(addr.slice(0, 200));
+    const r = await fetch(u, { signal: AbortSignal.timeout(8000) });
+    const d = await r.json();
+    const mt = d && d.result && d.result.addressMatches && d.result.addressMatches[0];
+    if (mt && mt.coordinates) hit = { lat: Number(mt.coordinates.y), lng: Number(mt.coordinates.x) };
+  } catch {}
+  await db.prepare('UPDATE jobs SET geo_lat = ?, geo_lng = ?, geo_for = ? WHERE id = ?').bind(hit ? hit.lat : null, hit ? hit.lng : null, addr, j.id).run();
+  return hit;
+}
+const ROUTES_FREE = 9000; // Google gives 10,000 Compute Routes Essentials a month free; stop short of it.
+async function googleDrive(db, env, from, to) {
+  const key = await googleKey(db, env);
+  if (!key) return null;
+  const month = todayET().slice(0, 7), ck = 'routes_count_' + month;
+  const off = await db.prepare("SELECT value FROM settings WHERE key = 'routes_off_until'").first();
+  if (off && off.value > new Date().toISOString()) return null;
+  const used = Number(((await db.prepare('SELECT value FROM settings WHERE key = ?').bind(ck).first()) || {}).value || 0);
+  if (used >= ROUTES_FREE) return null;
+  await setKV(db, ck, String(used + 1)).run();
+  try {
+    const r = await fetch('https://routes.googleapis.com/directions/v2:computeRoutes', {
+      method: 'POST', signal: AbortSignal.timeout(8000),
+      headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'routes.duration,routes.distanceMeters' },
+      body: JSON.stringify({ origin: { location: { latLng: { latitude: from.lat, longitude: from.lng } } }, destination: { location: { latLng: { latitude: to.lat, longitude: to.lng } } }, travelMode: 'DRIVE', routingPreference: 'TRAFFIC_UNAWARE' }),
+    });
+    const d = await r.json().catch(() => ({}));
+    const rt = r.ok && d.routes && d.routes[0];
+    if (!rt) { await setKV(db, 'routes_off_until', new Date(Date.now() + 864e5).toISOString()).run(); return null; }
+    const sec = parseInt(String(rt.duration || '0'), 10) || 0;
+    return { min: Math.max(1, Math.round(sec / 60) + 2), mi: Math.round((rt.distanceMeters || 0) / 160.9) / 10 };
+  } catch { return null; }
+}
+async function updateEta(db, env, jobId, userId, lat, lng) {
+  const j = await db.prepare(`SELECT ${JOB_COLS}, j.geo_for FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(jobId).first();
+  if (!j || !j.enroute_at || j.arrived_at || j.enroute_by !== userId) return;
+  const to = await geocodeJob(db, j);
+  if (!to) return;
+  const km = kmBetween(lat, lng, to.lat, to.lng);
+  if (km < 0.15) {
+    await db.prepare("UPDATE jobs SET arrived_at = datetime('now'), eta_min = 0, eta_mi = 0, status = CASE WHEN status = 'scheduled' THEN 'in_progress' ELSE status END WHERE id = ?").bind(jobId).run();
+    return;
+  }
+  let eta = null, src = 'estimate';
+  const fresh = j.eta_src === 'google' && j.eta_calc_at && (Date.now() - Date.parse(j.eta_calc_at.replace(' ', 'T') + 'Z')) < 5 * 60e3;
+  if (!fresh) { eta = await googleDrive(db, env, { lat, lng }, to); if (eta) src = 'google'; }
+  if (!eta && fresh) return; // keep the recent Google drive time
+  if (!eta) eta = roughEta(km);
+  await db.prepare("UPDATE jobs SET eta_min = ?, eta_mi = ?, eta_src = ?, eta_calc_at = datetime('now') WHERE id = ?").bind(eta.min, eta.mi, src, jobId).run();
 }

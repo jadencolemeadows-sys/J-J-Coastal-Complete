@@ -111,7 +111,7 @@
     ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports']]],
     ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails']]],
     ['marketing', [['addleads', 'Find leads', '#/addleads'], ['ads', 'Facebook ads', '#/ads']]],
-    ['team', [['time', 'Timesheets', '#/time'], ['map', 'Team map', '#/map']]]
+    ['team', [['tracker', 'Job tracker', '#/tracker'], ['time', 'Timesheets', '#/time'], ['map', 'Team map', '#/map']]]
   ];
   var TECH_OK_TABS = ['home', 'jobs', 'invoices', 'settings', 'time'];
   function setTab(t) {
@@ -433,6 +433,7 @@
             (cl.length ? '<div class="clist' + (tech ? ' one' : '') + '">' + cl.map(function (x, i) { return '<label class="check"><input type="checkbox" data-cl="' + i + '"' + (x.d ? ' checked' : '') + '> <span>' + esc(x.t) + '</span></label>' + (tech ? '' : '<button class="x" data-clrm="' + i + '" aria-label="Remove item">×</button>'); }).join('') + '</div>' : '<p class="muted small">No checklist yet.</p>') +
             (tech ? '' : '<form id="clf" class="note-form"><input name="t" maxlength="120" placeholder="Add a step, like Photo of the old part" required><button class="btn sm" type="submit">Add</button></form>' + (cl.length ? '' : '<button class="btn sm" id="clstd">Use the standard list for ' + esc(clKind(j)) + '</button>')) + '</section>';
         })() +
+        tripCard(j) +
         (function () {
           var mine = d.my_timer, here = mine && mine.job_id === j.id, tot = (d.time || []).reduce(function (x, t) { return x + (t.minutes || 0); }, 0);
           return '<section class="card"><h2>Time on this job</h2>' +
@@ -457,6 +458,7 @@
       [].forEach.call(view.querySelectorAll('[data-js]'), function (b) {
         b.addEventListener('click', function () { api('jobs/' + j.id, { method: 'PUT', body: { status: b.getAttribute('data-js') } }).then(function () { toast('Updated'); return job(j.id); }).catch(fail); });
       });
+      hookTrip(j, function () { return job(j.id); });
       var clist = []; try { clist = JSON.parse(j.checklist || '[]') || []; } catch (e) {}
       function saveCl(msg) { return api('jobs/' + j.id, { method: 'PUT', body: { checklist: clist } }).then(function () { if (msg) toast(msg); return job(j.id); }).catch(fail); }
       [].forEach.call(view.querySelectorAll('[data-cl]'), function (b) { b.addEventListener('change', function () { clist[+b.getAttribute('data-cl')].d = b.checked; saveCl(); }); });
@@ -848,6 +850,7 @@
         '<div class="acts pad">' + (c.phone ? '<a class="btn" href="tel:' + esc(tel(c.phone)) + '">Call from my phone</a>' : '') + (d.texting && c.phone ? '<button class="btn" id="bizcall">Call from the business line</button>' : '') + '<button class="btn" id="askj">Ask Jarvis for a reply</button></div>';
       var chat = document.getElementById('chat'); chat.scrollTop = chat.scrollHeight;
       var tf = document.getElementById('tform');
+      try { var dr = sessionStorage.getItem('jjcrm_draft_' + c.id); if (dr && tf) { tf.querySelector('[name=body]').value = dr; sessionStorage.removeItem('jjcrm_draft_' + c.id); } } catch (e) {}
       if (tf) tf.addEventListener('submit', function (e) {
         e.preventDefault(); var b = tf.querySelector('textarea').value.trim(); if (!b) return;
         if (cold && !confirm(c.name + ' has not agreed to texts. Send anyway?')) return;
@@ -1283,6 +1286,68 @@
     [].forEach.call(view.querySelectorAll('[data-tk]'), function (b) { b.addEventListener('change', function () { api('tasks/' + b.getAttribute('data-tk'), { method: 'PUT', body: { done: b.checked } }).then(function () { toast('Done'); setTimeout(after, 300); }).catch(fail); }); });
   }
 
+  // ---- Job tracker: On my way, arrival time, response time ----
+  function utcMs(ts) { return ts ? Date.parse(String(ts).replace(' ', 'T') + 'Z') : NaN; }
+  function clockAt(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function mins(a, b) { return Math.max(0, Math.round((b - a) / 60000)); }
+  function etaLine(j) {
+    if (j.eta_min == null) return 'Working out the arrival time from their phone\'s location';
+    var at = utcMs(j.eta_calc_at) + j.eta_min * 60000;
+    return 'About ' + j.eta_min + ' min away' + (j.eta_mi != null ? ', ' + j.eta_mi + ' mi' : '') + '. Arrives around ' + clockAt(at) + (j.eta_src === 'google' ? ' (Google drive time)' : ' (estimate)');
+  }
+  function lateBy(j) {
+    if (!j.start_time || !j.scheduled_for || j.eta_min == null) return 0;
+    var due = new Date(j.scheduled_for + 'T' + j.start_time).getTime(), at = utcMs(j.eta_calc_at) + j.eta_min * 60000;
+    return at > due + 5 * 60000 ? Math.round((at - due) / 60000) : 0;
+  }
+  function tripCard(j) {
+    if (['scheduled', 'in_progress'].indexOf(j.status) < 0 && !j.enroute_at) return '';
+    var going = j.enroute_at && !j.arrived_at;
+    return '<section class="card"><h2>Getting there</h2>' +
+      (j.arrived_at ? '<p>On site since ' + esc(clockAt(utcMs(j.arrived_at))) + (j.enroute_at ? '. Drive took ' + hrs(mins(utcMs(j.enroute_at), utcMs(j.arrived_at))) : '') + '.</p>'
+        : going ? '<p><b>' + esc(j.enroute_name || 'Someone') + ' is on the way.</b> ' + esc(etaLine(j)) + '.</p><button class="btn solid wide" id="trhere">I\'m here</button><button class="btn sm" id="trcancel">Not going after all</button>'
+        : '<button class="btn solid wide" id="trgo">On my way</button><p class="muted small">Starts your timer on this job and, if you agreed to share location, shows the office when you will get there. Tap I\'m here when you arrive, or it marks you there when you pull up.</p>') + '</section>';
+  }
+  function hookTrip(j, after) {
+    function go(action, msg) { return api('jobs/' + j.id + '/trip', { method: 'POST', body: { action: action } }).then(function (r) { toast(msg); if (action === 'go') { syncGeo(); if (r.needs_consent) toast('Turn on location sharing in Settings so the office sees when you will arrive', false, 6000); } return after(); }).catch(fail); }
+    var g = document.getElementById('trgo'), h = document.getElementById('trhere'), c = document.getElementById('trcancel');
+    if (g) g.addEventListener('click', function () { g.disabled = true; go('go', 'On your way. Timer started'); });
+    if (h) h.addEventListener('click', function () { h.disabled = true; go('here', 'Marked on site'); });
+    if (c) c.addEventListener('click', function () { go('cancel', 'Cleared'); });
+  }
+  var trackTimer = null;
+  function tracker() {
+    setTab('tracker');
+    if (trackTimer) { clearInterval(trackTimer); trackTimer = null; }
+    return api('tracker').then(function (d) {
+      var byId = {}; d.people.forEach(function (p) { byId[p.id] = p; });
+      var going = d.jobs.filter(function (j) { return j.enroute_at && !j.arrived_at; });
+      var row = function (j) {
+        var who = j.enroute_name || j.assigned_name || 'Nobody assigned', state, extra = '', late = 0;
+        if (j.enroute_at && !j.arrived_at) {
+          var p = byId[j.enroute_by];
+          state = p && !p.loc_consent_at ? 'On the way since ' + clockAt(utcMs(j.enroute_at)) + '. No arrival time: they have not agreed to share location.' : etaLine(j) + '.';
+          late = lateBy(j);
+          if (j.eta_calc_at && Date.now() - utcMs(j.eta_calc_at) > 10 * 60000) extra = ' Last update ' + when(j.eta_calc_at) + '.';
+        } else if (j.arrived_at) {
+          state = 'On site since ' + clockAt(utcMs(j.arrived_at)) + '.' + (j.enroute_at ? ' Drive ' + hrs(mins(utcMs(j.enroute_at), utcMs(j.arrived_at))) + '.' : '') + ' Response time ' + hrs(mins(utcMs(j.created_at), utcMs(j.arrived_at))) + ' from booking.';
+        } else if (j.status === 'done') state = 'Done.';
+        else state = 'Not on the way yet' + (j.start_time ? '. Starts ' + time12(j.start_time) : '') + '.';
+        var tag = j.enroute_at && !j.arrived_at ? (late ? '<span class="tag late">' + late + ' min late</span>' : '<span class="tag later">On the way</span>') : j.arrived_at && j.status !== 'done' ? '<span class="tag due">On site</span>' : '';
+        var etaText = j.enroute_at && !j.arrived_at && j.eta_min != null ? (j.enroute_name || 'Our tech') + ' from J&J is on the way and should be there in about ' + j.eta_min + ' minutes.' : '';
+        return '<div class="row trk"><div class="row-main"><a href="#/job/' + j.id + '"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b></a>' +
+          '<span class="sub">' + esc([j.contact_name, jobLoc(j), who].filter(Boolean).join(' · ')) + '</span><span class="sub">' + esc(state + extra) + '</span></div>' +
+          '<div class="row-side">' + tag + (etaText && j.contact_phone ? '<button class="btn sm" data-eta="' + j.contact_id + '" data-msg="' + esc(etaText) + '">Text client the ETA</button>' : '') + '</div></div>';
+      };
+      view.innerHTML = '<div class="bar"><h1>Job tracker</h1><button class="btn sm" id="trref">Refresh</button></div>' +
+        '<section class="card list"><h2>On the way now</h2>' + (going.map(row).join('') || '<p class="muted">Nobody is on the way right now. Techs tap On my way on the job.</p>') + '</section>' +
+        '<section class="card list"><h2>Today</h2>' + (d.jobs.filter(function (j) { return !(j.enroute_at && !j.arrived_at); }).map(row).join('') || '<p class="muted">No jobs on today\'s schedule.</p>') + '</section>' +
+        '<p class="muted pad small">Arrival times use the tech\'s phone location, shared only while their job timer runs and only if they agreed. ' + (d.routes ? 'Drive times come from Google when available, otherwise an estimate.' : 'Times are an estimate from distance. Add your Google key in Settings for real drive times.') + ' Refreshes every minute.</p>';
+      document.getElementById('trref').addEventListener('click', function () { tracker().catch(fail); });
+      [].forEach.call(view.querySelectorAll('[data-eta]'), function (b) { b.addEventListener('click', function () { try { sessionStorage.setItem('jjcrm_draft_' + b.getAttribute('data-eta'), b.getAttribute('data-msg')); } catch (e) {} location.hash = '#/texts/' + b.getAttribute('data-eta'); }); });
+      trackTimer = setInterval(function () { if ((location.hash || '').indexOf('#/tracker') !== 0) { clearInterval(trackTimer); trackTimer = null; return; } tracker().catch(function () {}); }, 60000);
+    });
+  }
   function teamMap() {
     setTab('map');
     return api('team-map').then(function (d) {
@@ -1873,6 +1938,7 @@
       case 'reports': p = reports(); break;
       case 'money': p = moneyPage(h[1]); break;
       case 'map': p = teamMap(); break;
+      case 'tracker': p = tracker(); break;
       case 'bank': p = bank(); break;
       case 'scan': p = scanner(h[1]); break;
       case 'addleads': p = scanner(h[1], true); break;
@@ -1899,7 +1965,7 @@
   api('me').then(function (d) {
     ME = d.user;
     document.body.classList.add('role-' + ME.role);
-    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (t === 'money') { a.setAttribute('href', '#/invoices'); a.textContent = 'Invoices'; } if (t === 'team') a.textContent = 'Timesheets'; if (['home', 'jobs', 'money', 'settings', 'team'].indexOf(t) < 0) a.style.display = 'none'; });
+    if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (t === 'money') { a.setAttribute('href', '#/invoices'); a.textContent = 'Invoices'; } if (t === 'team') { a.textContent = 'Timesheets'; a.setAttribute('href', '#/time'); } if (['home', 'jobs', 'money', 'settings', 'team'].indexOf(t) < 0) a.style.display = 'none'; });
     if (ME.role === 'tech' && fab) fab.remove();
     if (ME.role === 'tech' && bs) bs.style.display = 'none';
     return api('pipelines').then(function (p) { applyStages(p.stages); }).catch(function () {});
