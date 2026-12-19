@@ -63,3 +63,30 @@ CREATE TABLE IF NOT EXISTS campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL
 CREATE TABLE IF NOT EXISTS reset_codes (code_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires_at TEXT NOT NULL);
 -- Payments seen in bank emails (Zelle), waiting for Jaden to confirm against an invoice.
 CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY, source TEXT NOT NULL DEFAULT 'Zelle', amount REAL NOT NULL, sender TEXT, paid_on TEXT, memo TEXT, ext_id TEXT UNIQUE, contact_id INTEGER, invoice_id INTEGER, status TEXT NOT NULL DEFAULT 'unconfirmed', created_at TEXT NOT NULL DEFAULT (datetime('now')));
+
+-- Quotes with up to 3 options; the customer approves or declines at /crm/q/<token>.
+CREATE TABLE IF NOT EXISTS quotes (
+  id INTEGER PRIMARY KEY,
+  number TEXT,
+  contact_id INTEGER NOT NULL,
+  job_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'draft',
+  options TEXT NOT NULL DEFAULT '[]',
+  tax_rate REAL NOT NULL DEFAULT 0,
+  chosen INTEGER,
+  deposit_pct REAL NOT NULL DEFAULT 0,
+  notes TEXT,
+  valid_until TEXT,
+  token TEXT UNIQUE,
+  business TEXT,
+  created_by INTEGER,
+  signer TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  sent_at TEXT,
+  decided_at TEXT
+);
+CREATE INDEX IF NOT EXISTS quotes_contact ON quotes(contact_id);
+CREATE INDEX IF NOT EXISTS quotes_job ON quotes(job_id);
+-- Customer page link (added Dec 19): ALTER TABLE contacts ADD COLUMN portal_token TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS contacts_portal ON contacts(portal_token);

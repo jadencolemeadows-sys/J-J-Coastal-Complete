@@ -254,6 +254,10 @@
         (c.email ? '<section class="card"><h2>Email ' + esc(c.name) + '</h2><form id="eform" class="form email-bar"><label>Subject<input name="su" maxlength="200"></label><label>Message<textarea name="body" rows="4" maxlength="8000" placeholder="Write your email..."></textarea></label><div class="acts"><button class="btn solid" type="submit" name="via" value="gmail">Open in Gmail to send</button><button class="btn" type="button" id="emailapp">Open in my mail app</button></div><p class="muted small">It opens filled in from your address. You press Send there, and a copy lands here in Notes.</p></form></section>' : '') +
         '<section class="card"><div class="bar"><h2>Jobs and quotes</h2><a class="btn solid sm" href="#/newjob/' + c.id + '">+ New job or quote</a></div>' +
         (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs yet.</p>') + '</section>' +
+        (d.quotes ? '<section class="card"><div class="bar"><h2>Quotes</h2><button class="btn sm" id="mkq">+ New quote</button></div>' + (d.quotes.map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('') || '<p class="muted">No quotes yet.</p>') + '</section>' +
+          '<section class="card"><h2>Their customer page</h2><p class="muted small">One private link where ' + esc(String(c.name).split(' ')[0]) + ' sees their quotes, visits and invoices, approves quotes and asks for new work. Requests land here in Notes with a follow-up for today.</p>' +
+          '<div class="acts"><button class="btn" id="pcopy">' + (d.portal ? 'Copy the link' : 'Make the link') + '</button>' + (c.phone ? '<button class="btn" id="ptext">Text it</button>' : '') + (c.email ? '<button class="btn" id="pmail">Email it</button>' : '') +
+          (d.portal ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(portalLink(d.portal)) + '">See what they see</a><button class="btn" id="poff">Turn the link off</button>' : '') + '</div></section>' : '') +
         '<section class="card"><h2>Notes</h2><form id="nform" class="note-form"><textarea name="body" rows="3" maxlength="4000" placeholder="Add a note: what was said, what was promised..." required></textarea><button class="btn solid" type="submit">Add note</button></form>' +
         '<div class="notes">' + (d.notes.map(function (n) {
           return '<div class="note' + (n.kind ? ' nk-' + esc(n.kind) : '') + '"><div class="note-h"><span>' + (n.kind && NOTE_KIND[n.kind] ? '<b class="nk">' + esc(NOTE_KIND[n.kind]) + '</b> ' : '') + esc(when(n.created_at)) + (n.author ? ' · ' + esc(n.author) : '') + (n.job_title ? ' · ' + esc(n.job_title) : '') + '</span><button class="x" data-del="' + n.id + '" aria-label="Delete note">×</button></div><p>' + esc(n.body) + '</p></div>';
@@ -269,6 +273,13 @@
         put({ sms_opt_in: oi.checked ? 1 : null, sms_opt_source: how }, oi.checked ? 'Marked as agreed to texts' : 'Unmarked');
       });
       var tp = document.getElementById('topipe'); if (tp) tp.addEventListener('click', function () { put({ status: 'contacted' }, 'On the pipeline'); });
+      var mq = document.getElementById('mkq'); if (mq) mq.addEventListener('click', function () { mq.disabled = true; makeQuote({ contact_id: c.id }).catch(function (e) { mq.disabled = false; fail(e); }); });
+      function getPortal() { return d.portal ? Promise.resolve(d.portal) : api('contacts/' + c.id + '/portal', { method: 'POST' }).then(function (r) { d.portal = r.token; return r.token; }); }
+      var pmsg = function (tok) { return 'Hi ' + String(c.name).split(' ')[0] + ', here is your own page with J&J. You can see your quotes, visits and invoices, and ask us for new work: ' + portalLink(tok) + '\n\nThank you,\nJaden'; };
+      var pc = document.getElementById('pcopy'); if (pc) pc.addEventListener('click', function () { getPortal().then(function (tok) { var l = portalLink(tok); if (navigator.clipboard) return navigator.clipboard.writeText(l).then(function () { toast('Link copied'); setTimeout(function () { contact(c.id); }, 500); }).catch(function () { prompt('Copy this link', l); }); prompt('Copy this link', l); }).catch(fail); });
+      var ptx = document.getElementById('ptext'); if (ptx) ptx.addEventListener('click', function () { getPortal().then(function (tok) { logNote('Customer page link sent by text.', 'text_out').catch(function () {}); location.href = smsLink(c.phone, pmsg(tok)); }).catch(fail); });
+      var pml = document.getElementById('pmail'); if (pml) pml.addEventListener('click', function () { getPortal().then(function (tok) { logNote('Customer page link sent by email.', 'email_draft').catch(function () {}); window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(c.email) + '&su=' + encodeURIComponent('Your J&J page') + '&body=' + encodeURIComponent(pmsg(tok)), '_blank', 'noopener'); }).catch(fail); });
+      var pof = document.getElementById('poff'); if (pof) pof.addEventListener('click', function () { if (!confirm('Turn the link off? The old link stops working. You can make a new one later.')) return; api('contacts/' + c.id + '/portal', { method: 'DELETE' }).then(function () { toast('Link turned off'); return contact(c.id); }).catch(fail); });
       var mk = document.getElementById('mkcust'); if (mk) mk.addEventListener('click', function () { put({ kind: 'customer', status: 'won' }, 'Now a customer'); });
       document.getElementById('fu').addEventListener('change', function (e) { put({ follow_up: e.target.value }, 'Follow-up set'); });
       [].forEach.call(view.querySelectorAll('[data-fu]'), function (b) { b.addEventListener('click', function () { var n = b.getAttribute('data-fu'); put({ follow_up: n === '' ? '' : today(+n) }, n === '' ? 'Follow-up cleared' : 'Follow-up set'); }); });
@@ -368,6 +379,8 @@
         '<h2>Move it along</h2><div class="chips st">' + JOB_ST.filter(function (s) { return !tech || ['scheduled', 'in_progress', 'done'].indexOf(s[0]) >= 0; }).map(function (s) { return '<button class="chip' + (j.status === s[0] ? ' on' : '') + '" data-js="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div></section>' +
         '<section class="card"><h2>Billing</h2>' + ((d.invoices || []).map(function (v) {
           return '<a class="row" href="#/invoice/' + v.id + '"><div class="row-main"><b>' + esc(v.number) + '</b><span class="sub">' + esc(v.status === 'paid' ? 'Paid' : v.due_date ? 'Due ' + nice(v.due_date) : '') + '</span></div><div class="row-side"><span class="pill inv-' + invState(v) + '">' + esc(invState(v) === 'overdue' ? 'Overdue' : label(INV_ST, v.status)) + '</span><span class="amt">' + money(v.total) + '</span></div></a>'; }).join('') || '<p class="muted">No invoice yet.</p>') +
+          ((d.quotes || []).map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>Quote ' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('')) +
+          (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button>' : '') +
           ((d.invoices || []).some(function (v) { return v.status === 'draft' || v.status === 'sent'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
         '<section class="card"><h2>Service location</h2>' + (loc ? '<p>' + esc(loc) + (j.location ? '' : ' <span class="muted small">(client address)</span>') + '</p>' +
           '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Map" src="https://www.google.com/maps?q=' + encodeURIComponent(loc) + '&output=embed"></iframe>' +
@@ -378,6 +391,7 @@
       [].forEach.call(view.querySelectorAll('[data-js]'), function (b) {
         b.addEventListener('click', function () { api('jobs/' + j.id, { method: 'PUT', body: { status: b.getAttribute('data-js') } }).then(function () { toast('Updated'); return job(j.id); }).catch(fail); });
       });
+      var mq = document.getElementById('mkq'); if (mq) mq.addEventListener('click', function () { mq.disabled = true; makeQuote({ job_id: j.id }).catch(function (e) { mq.disabled = false; fail(e); }); });
       var mi = document.getElementById('mkinv'); if (mi) mi.addEventListener('click', function () { mi.disabled = true; makeInvoice(j.id).catch(function (e) { mi.disabled = false; fail(e); }); });
       var omw = document.getElementById('omw');
       if (omw) omw.addEventListener('click', function () { api('jobs/' + j.id + '/text', { method: 'POST', body: { key: 'on_my_way' } }).then(function (r) { sendText(r.text); }).catch(fail); });
@@ -892,6 +906,139 @@
     });
   }
 
+  // ---------- quotes ----------
+  var Q_ST = [['draft', 'Draft'], ['sent', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined']];
+  function qState(q) { return q.status === 'sent' && q.valid_until && q.valid_until < today() ? 'expired' : q.status; }
+  function qRange(q) { return q.status === 'approved' ? money(q.total) : q.low === q.high ? money(q.low) : money(q.low) + ' to ' + money(q.high); }
+  function qPill(q) { var s = qState(q); return '<span class="pill q-' + s + '">' + (s === 'expired' ? 'Expired' : esc(label(Q_ST, q.status))) + '</span>'; }
+  function qRow(q) {
+    var who = q.contact_company && q.contact_company !== q.contact_name ? q.contact_company : q.contact_name;
+    return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>' + esc(q.number) + (who ? ' · ' + esc(who) : '') + '</b>' +
+      '<span class="sub">' + esc([q.job_title, q.status === 'sent' && q.valid_until ? 'Good until ' + nice(q.valid_until) : q.decided_at ? when(q.decided_at) : ''].filter(Boolean).join(' · ')) + '</span></div>' +
+      '<div class="row-side">' + (q.business ? bizTag(q.business) : '') + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>';
+  }
+  function quotes(status) {
+    setTab('quotes'); status = status || 'open';
+    return api('quotes?status=' + status).then(function (d) {
+      var s = d.summary;
+      view.innerHTML = '<div class="bar"><h1>Quotes</h1></div>' +
+        '<div class="stats"><a class="stat" href="#/quotes/draft"><b>' + s.drafts + '</b><span>Drafts to send</span></a><a class="stat" href="#/quotes/sent"><b>' + s.waiting + '</b><span>Waiting on the customer</span></a>' +
+        '<a class="stat" href="#/quotes/approved"><b>' + s.won_month + '</b><span>Approved this month</span></a><a class="stat" href="#/quotes/declined"><b>' + s.lost_month + '</b><span>Declined this month</span></a></div>' +
+        '<div class="chips">' + [['open', 'Open'], ['draft', 'Drafts'], ['sent', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined'], ['all', 'All']].map(function (x) {
+          return '<a class="chip' + (status === x[0] ? ' on' : '') + '" href="#/quotes/' + x[0] + '">' + x[1] + '</a>'; }).join('') + '</div>' +
+        '<section class="card list">' + (d.quotes.map(qRow).join('') || '<p class="muted">No quotes here. Open a lead or a job and tap New quote.</p>') + '</section>';
+    });
+  }
+  function makeQuote(body) { return api('quotes', { method: 'POST', body: body }).then(function (r) { toast('Quote drafted'); location.hash = '#/quote/' + r.id; }); }
+  function quoteLink(q) { return location.origin + '/crm/q/' + q.token; }
+  function quote(id) {
+    setTab('quotes');
+    return api('quotes/' + id).then(function (d) {
+      var q = d.quote, draft = q.status === 'draft', open = q.status === 'draft' || q.status === 'sent';
+      var who = q.contact_company && q.contact_company !== q.contact_name ? q.contact_company : q.contact_name;
+      var opts0 = q.options.length ? q.options : [{ name: '', items: [{ desc: '', qty: 1, price: '' }] }];
+      function lineRow(it) {
+        return '<div class="iline"><input class="idesc" maxlength="300" placeholder="Work or part" value="' + esc(it.desc) + '"' + (draft ? '' : ' disabled') + '>' +
+          '<input class="iqty" inputmode="decimal" maxlength="8" value="' + esc(it.qty) + '"' + (draft ? '' : ' disabled') + ' aria-label="Qty">' +
+          '<input class="iprice" inputmode="decimal" maxlength="12" value="' + esc(it.price) + '"' + (draft ? '' : ' disabled') + ' aria-label="Price">' +
+          (draft ? '<button class="btn sm" type="button" data-rmline aria-label="Remove line">X</button>' : '') + '</div>';
+      }
+      function optBox(o, i) {
+        var picked = q.status === 'approved' && q.chosen === i;
+        return '<div class="qopt' + (picked ? ' pick' : '') + '" data-o="' + i + '"><div class="qopt-h"><input class="qname" maxlength="60" placeholder="' + (i === 0 ? 'Option name, like Good or Basic repair (optional)' : 'Option name, like Better or Full replacement') + '" value="' + esc(o.name) + '"' + (draft ? '' : ' disabled') + '>' +
+          (picked ? '<span class="pill q-approved">Chosen</span>' : '') + (draft && i > 0 ? '<button class="btn sm" type="button" data-rmopt>Remove option</button>' : '') + '</div>' +
+          '<div class="ihead"><span>Work or part</span><span>Qty</span><span>Price</span></div><div class="qlines">' + (o.items || []).map(lineRow).join('') + '</div>' +
+          (draft ? '<button class="btn sm" type="button" data-addline>+ Add a line</button>' : '') + '<p class="qtot">Total <b>' + money(o.total || 0) + '</b></p>' +
+          (open && !draft ? '' : '') + (open ? '<button class="btn sm" type="button" data-approve="' + i + '">They approved ' + (q.options.length > 1 ? 'this option' : 'it') + '</button>' : '') + '</div>';
+      }
+      view.innerHTML = '<div class="bar"><h1>Quote ' + esc(q.number) + '</h1>' + qPill(q) + '</div>' +
+        '<section class="card"><div class="facts"><div><span>For</span><a href="#/contact/' + q.contact_id + '"><b>' + esc(who) + '</b></a>' + (who !== q.contact_name ? '<small>' + esc(q.contact_name) + '</small>' : '') + '</div>' +
+        '<div><span>Job</span>' + (q.job_id ? '<a href="#/job/' + q.job_id + '"><b>' + esc(q.job_title || 'Open job') + '</b></a>' : '<b>Made when approved</b>') + '</div>' +
+        '<div><span>Price</span><b id="qrange">' + qRange(q) + '</b></div><div><span>' + (q.status === 'approved' ? 'Approved' : q.status === 'declined' ? 'Declined' : 'Good until') + '</span><b>' + esc(q.decided_at ? when(q.decided_at) + (q.signer ? ' · ' + q.signer : '') : q.valid_until ? nice(q.valid_until) : 'No end date') + '</b></div></div></section>' +
+        '<form class="card form" id="qform"><h2>' + (draft ? 'Options' : 'What they were offered') + '</h2>' + (draft ? '<p class="muted small">One option is a plain quote. Add a second or third (like Good, Better, Best) and the customer picks one.</p>' : '') +
+        '<div id="qopts">' + opts0.map(optBox).join('') + '</div>' +
+        (draft ? '<button class="btn sm" type="button" id="addopt"' + (opts0.length >= 3 ? ' hidden' : '') + '>+ Add another option</button>' : '') +
+        '<div class="two"><label>Tax %<input name="tax_rate" inputmode="decimal" maxlength="6" value="' + esc(q.tax_rate || 0) + '"' + (draft ? '' : ' disabled') + '></label>' +
+        '<label>Deposit to start (%)<input name="deposit_pct" inputmode="numeric" maxlength="3" value="' + esc(q.deposit_pct || 0) + '"' + (draft ? '' : ' disabled') + '></label></div>' +
+        '<label>Good until<input name="valid_until" type="date" value="' + esc(q.valid_until) + '"' + (draft ? '' : ' disabled') + '></label>' +
+        '<label>Note to the customer (what is included, warranty, timing)<textarea name="notes" rows="3" maxlength="1500"' + (draft ? '' : ' disabled') + '>' + esc(q.notes) + '</textarea></label>' +
+        (draft ? '<button class="btn solid wide" type="submit">Save</button>' : '') + '</form>' +
+        (open ? '<section class="card"><h2>Send it</h2><p class="muted small">Send opens Gmail or your messages app with the quote link filled in. Nothing goes out until you tap send there. The customer can approve or decline on their own page, and you see it here.</p>' +
+          '<div class="acts"><button class="btn solid" id="qemail">Send by email</button><button class="btn" id="qtext">Send by text</button><button class="btn" id="qlink">Copy the link</button>' +
+          (q.status === 'sent' ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(quoteLink(q)) + '">See what they see</a>' : '') + '</div></section>' : '') +
+        (q.status === 'approved' ? '<section class="card"><h2>Next</h2><p>Approved. Set the day on the job, then bill it.</p><div class="acts">' + (q.job_id ? '<a class="btn solid" href="#/job/' + q.job_id + '/edit">Schedule the job</a>' : '') +
+          (d.invoice ? '<a class="btn" href="#/invoice/' + d.invoice.id + '">Open invoice ' + esc(d.invoice.number) + '</a>' : '<button class="btn" id="qinv">Make the invoice</button>') + '</div></section>' : '') +
+        '<section class="card">' + (draft ? '<button class="btn danger wide" id="qdel">Delete this draft</button>' : open ? '<button class="btn wide" id="qdecl">They said no</button>' : '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(quoteLink(q)) + '">Open their quote page</a>') + '</section>';
+      var box = document.getElementById('qopts');
+      function readOpts() {
+        return [].map.call(box.querySelectorAll('.qopt'), function (o) {
+          return { name: o.querySelector('.qname').value, items: [].map.call(o.querySelectorAll('.iline'), function (r) { return { desc: r.querySelector('.idesc').value, qty: r.querySelector('.iqty').value, price: r.querySelector('.iprice').value }; }) };
+        });
+      }
+      function retotal() {
+        var rate = parseFloat(document.querySelector('[name=tax_rate]').value) || 0, tots = [];
+        [].forEach.call(box.querySelectorAll('.qopt'), function (o) {
+          var sub = [].reduce.call(o.querySelectorAll('.iline'), function (a, r) { return a + (parseFloat(r.querySelector('.iqty').value) || 0) * (parseFloat(String(r.querySelector('.iprice').value).replace(/[$,]/g, '')) || 0); }, 0);
+          var t = Math.round((sub + sub * rate / 100) * 100) / 100; tots.push(t);
+          o.querySelector('.qtot b').textContent = money(t);
+        });
+        var lo = Math.min.apply(null, tots), hi = Math.max.apply(null, tots);
+        document.getElementById('qrange').textContent = lo === hi ? money(lo) : money(lo) + ' to ' + money(hi);
+      }
+      if (draft) {
+        document.getElementById('qform').addEventListener('input', retotal);
+        box.addEventListener('click', function (e) {
+          var t = e.target;
+          if (t.closest('[data-rmline]')) { var ln = t.closest('.qlines'); if (ln.children.length > 1) t.closest('.iline').remove(); retotal(); }
+          else if (t.closest('[data-addline]')) t.closest('.qopt').querySelector('.qlines').insertAdjacentHTML('beforeend', lineRow({ desc: '', qty: 1, price: '' }));
+          else if (t.closest('[data-rmopt]')) { t.closest('.qopt').remove(); document.getElementById('addopt').hidden = false; retotal(); }
+        });
+        document.getElementById('addopt').addEventListener('click', function () {
+          var n = box.querySelectorAll('.qopt').length; if (n >= 3) return;
+          var first = readOpts()[0];
+          box.insertAdjacentHTML('beforeend', optBox({ name: '', items: first && first.items.length ? first.items : [{ desc: '', qty: 1, price: '' }], total: 0 }, n));
+          if (n + 1 >= 3) document.getElementById('addopt').hidden = true;
+          retotal();
+        });
+      }
+      function save() {
+        if (!draft) return Promise.resolve();
+        var f = document.getElementById('qform'), fv = function (n) { return f.querySelector('[name=' + n + ']').value; };
+        return api('quotes/' + q.id, { method: 'PUT', body: { options: readOpts(), tax_rate: fv('tax_rate'), deposit_pct: fv('deposit_pct'), valid_until: fv('valid_until'), notes: fv('notes') } });
+      }
+      if (draft) document.getElementById('qform').addEventListener('submit', function (e) { e.preventDefault(); save().then(function () { toast('Saved'); return quote(q.id); }).catch(fail); });
+      function send(via) {
+        save().then(function () { return api('quotes/' + q.id); }).then(function (d2) {
+          var x = d2.quote, link = quoteLink(x), first = String(x.contact_name || '').split(' ')[0];
+          var price = x.low === x.high ? money(x.low) : money(x.low) + ' to ' + money(x.high);
+          var msg = 'Hi ' + first + ', here is your quote ' + x.number + ' from J&J (' + price + '). You can look it over and approve it here: ' + link + '\n\nThank you,\nJaden';
+          return api('quotes/' + q.id + '/send', { method: 'POST', body: { via: via } }).then(function () {
+            if (via === 'email') window.open('https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(x.contact_email) + '&su=' + encodeURIComponent('Your quote ' + x.number + ' from J&J') + '&body=' + encodeURIComponent(msg), '_blank', 'noopener');
+            else if (via === 'text') location.href = smsLink(x.contact_phone, msg);
+            else if (navigator.clipboard) navigator.clipboard.writeText(link).then(function () { toast('Link copied'); }).catch(function () { prompt('Copy this link', link); });
+            else prompt('Copy this link', link);
+            setTimeout(function () { quote(q.id); }, 700);
+          });
+        }).catch(fail);
+      }
+      var b;
+      if ((b = document.getElementById('qemail'))) b.addEventListener('click', function () { send('email'); });
+      if ((b = document.getElementById('qtext'))) b.addEventListener('click', function () { send('text'); });
+      if ((b = document.getElementById('qlink'))) b.addEventListener('click', function () { send('link'); });
+      [].forEach.call(view.querySelectorAll('[data-approve]'), function (btn) {
+        btn.addEventListener('click', function () {
+          var i = +btn.getAttribute('data-approve');
+          if (!confirm('Mark ' + q.number + (q.options.length > 1 ? ' option ' + (i + 1) : '') + ' approved? The job is booked and they move to Won.')) return;
+          save().then(function () { return api('quotes/' + q.id + '/approve', { method: 'POST', body: { option: i } }); }).then(function () { toast('Approved'); return quote(q.id); }).catch(fail);
+        });
+      });
+      if ((b = document.getElementById('qdecl'))) b.addEventListener('click', function () { if (!confirm('Mark ' + q.number + ' declined?')) return; api('quotes/' + q.id + '/decline', { method: 'POST' }).then(function () { toast('Marked declined'); return quote(q.id); }).catch(fail); });
+      if ((b = document.getElementById('qdel'))) b.addEventListener('click', function () { if (!confirm('Delete this draft?')) return; api('quotes/' + q.id, { method: 'DELETE' }).then(function () { toast('Deleted'); location.hash = q.job_id ? '#/job/' + q.job_id : '#/contact/' + q.contact_id; }).catch(fail); });
+      if ((b = document.getElementById('qinv'))) b.addEventListener('click', function () { api('quotes/' + q.id + '/invoice', { method: 'POST' }).then(function (r) { location.hash = '#/invoice/' + r.id; }).catch(fail); });
+    });
+  }
+  function portalLink(tok) { return location.origin + '/crm/c/' + tok; }
+
   // ---------- emails ----------
   var EM_ST = { replied: 'Replied', bounced: 'Bounced', auto: 'Auto-reply', sent: 'Sent', not_sent: 'Not sent' };
   function emails(filter, q) {
@@ -1021,6 +1168,8 @@
       case 'campaigns': p = campaigns(); break;
       case 'campaign': p = campaign(h[1]); break;
       case 'invoice': p = invoice(h[1]); break;
+      case 'quotes': p = quotes(h[1]); break;
+      case 'quote': p = quote(h[1]); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;
       case 'import': p = importLeads(); break;

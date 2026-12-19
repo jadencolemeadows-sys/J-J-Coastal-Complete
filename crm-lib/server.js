@@ -116,7 +116,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -492,6 +492,130 @@ async function api(req, db, user, parts, url, env) {
     }
   }
 
+  if (res === 'quotes') {
+    if (isTech) return deny();
+    const today = todayET();
+    if (!id && m === 'GET') {
+      const st = url.searchParams.get('status') || 'open';
+      const where = [], args = [];
+      if (st === 'open') where.push("q.status IN ('draft','sent')");
+      else if (QUOTE_STATUSES.includes(st)) { where.push('q.status = ?'); args.push(st); }
+      const biz = bizParam(url);
+      if (biz) { where.push('q.business = ?'); args.push(biz); }
+      const cidF = /^\d+$/.test(url.searchParams.get('contact') || '') ? Number(url.searchParams.get('contact')) : null;
+      if (cidF) { where.push('q.contact_id = ?'); args.push(cidF); }
+      const rows = await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY q.id DESC LIMIT 300`).bind(...args).all();
+      const sum = await db.prepare("SELECT COUNT(CASE WHEN status = 'draft' THEN 1 END) AS drafts, COUNT(CASE WHEN status = 'sent' THEN 1 END) AS waiting, COUNT(CASE WHEN status = 'approved' AND substr(decided_at,1,7) = substr(?1,1,7) THEN 1 END) AS won_month, COUNT(CASE WHEN status = 'declined' AND substr(decided_at,1,7) = substr(?1,1,7) THEN 1 END) AS lost_month FROM quotes WHERE (?2 IS NULL OR business = ?2)").bind(today, biz).first();
+      return json({ ok: true, quotes: rows.results.map(quoteOut), summary: sum });
+    }
+    if (!id && m === 'POST') {
+      const jid = /^\d+$/.test(String(body.job_id || '')) ? Number(body.job_id) : null;
+      let cid = /^\d+$/.test(String(body.contact_id || '')) ? Number(body.contact_id) : null, job = null;
+      if (jid) {
+        job = await db.prepare('SELECT id, contact_id, title, details, amount, business FROM jobs WHERE id = ?').bind(jid).first();
+        if (!job) return json({ ok: false, error: 'That job was not found.' }, 404);
+        cid = job.contact_id;
+      }
+      const c = cid && await db.prepare('SELECT id, business FROM contacts WHERE id = ?').bind(cid).first();
+      if (!c) return json({ ok: false, error: 'Pick who the quote is for.' }, 400);
+      let options = quoteOptions(body.options);
+      if (!options.length && job) options = [{ name: '', items: [{ desc: oneLine(job.title + (job.details ? ': ' + job.details : ''), 300), qty: 1, price: Number(job.amount) || 0 }] }];
+      if (!options.length) options = [{ name: '', items: [{ desc: 'Work', qty: 1, price: 0 }] }];
+      const valid = isDate(body.valid_until) ? body.valid_until : addDays(today, 30);
+      const r = await db.prepare("INSERT INTO quotes (contact_id, job_id, status, options, tax_rate, deposit_pct, notes, valid_until, token, business, created_by) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(cid, jid, JSON.stringify(options), taxRate(body.tax_rate), depositPct(body.deposit_pct), orNull(clip(body.notes, 1500)), valid, randHex(16), (job && job.business) || c.business || null, user.id).run();
+      const nid = r.meta.last_row_id;
+      await db.prepare('UPDATE quotes SET number = ? WHERE id = ?').bind('Q-' + (1000 + nid), nid).run();
+      return json({ ok: true, id: nid });
+    }
+    if (id) {
+      const q = await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.id = ?`).bind(id).first();
+      if (!q) return json({ ok: false, error: 'Not found' }, 404);
+      const qo = quoteOut(q);
+      if (!sub && m === 'GET') {
+        const inv = q.job_id ? await db.prepare("SELECT id, number, status FROM invoices WHERE job_id = ? AND status != 'void' ORDER BY id DESC LIMIT 1").bind(q.job_id).first() : null;
+        return json({ ok: true, quote: qo, invoice: inv });
+      }
+      if (!sub && m === 'PUT') {
+        if (q.status !== 'draft') return json({ ok: false, error: 'This quote was already sent, so it can not change. Make a new quote instead.' }, 400);
+        const f = {};
+        if ('options' in body) {
+          const options = quoteOptions(body.options);
+          if (!options.length) return json({ ok: false, error: 'Add at least one line.' }, 400);
+          f.options = JSON.stringify(options);
+        }
+        if ('tax_rate' in body) f.tax_rate = taxRate(body.tax_rate);
+        if ('deposit_pct' in body) f.deposit_pct = depositPct(body.deposit_pct);
+        if ('valid_until' in body) f.valid_until = dateOrNull(body.valid_until);
+        if ('notes' in body) f.notes = orNull(clip(body.notes, 1500));
+        await update(db, 'quotes', id, f);
+        return json({ ok: true });
+      }
+      if (sub === 'send' && m === 'POST') {
+        if (!['draft', 'sent'].includes(q.status)) return json({ ok: false, error: 'This quote is closed.' }, 400);
+        const via = body.via === 'text' ? 'text' : body.via === 'link' ? 'link' : 'email';
+        if (via === 'email' && !q.contact_email) return json({ ok: false, error: 'This customer has no email. Add one, or send it by text.' }, 400);
+        if (via === 'text' && !q.contact_phone) return json({ ok: false, error: 'This customer has no phone number. Add one, or send it by email.' }, 400);
+        if (qo.options.some((o) => !(o.total > 0))) return json({ ok: false, error: 'Every option needs a price before it goes out.' }, 400);
+        await db.batch([
+          db.prepare("UPDATE quotes SET status = 'sent', sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").bind(id),
+          db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(q.contact_id, q.job_id, `Quote ${q.number} sent by ${via} (${quoteRange(qo)}).`, user.name || user.username),
+          db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect')").bind(q.contact_id),
+        ]);
+        return json({ ok: true });
+      }
+      if (sub === 'approve' && m === 'POST') {
+        if (!['draft', 'sent'].includes(q.status)) return json({ ok: false, error: 'This quote is already closed.' }, 400);
+        const idx = Number(body.option) || 0;
+        if (!qo.options[idx]) return json({ ok: false, error: 'Pick the option they chose.' }, 400);
+        const jobId = await approveQuote(db, q, idx, 'Marked approved by ' + (user.name || user.username), null);
+        if (!jobId) return json({ ok: false, error: 'This quote is already closed.' }, 400);
+        return json({ ok: true, job_id: jobId });
+      }
+      if (sub === 'decline' && m === 'POST') {
+        if (!['draft', 'sent'].includes(q.status)) return json({ ok: false, error: 'This quote is already closed.' }, 400);
+        await db.batch([
+          db.prepare("UPDATE quotes SET status = 'declined', decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ?").bind(id),
+          db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(q.contact_id, q.job_id, `Quote ${q.number} marked declined.`, user.name || user.username),
+        ]);
+        return json({ ok: true });
+      }
+      if (sub === 'invoice' && m === 'POST') {
+        if (q.status !== 'approved') return json({ ok: false, error: 'Only an approved quote can become an invoice.' }, 400);
+        const o = qo.options[q.chosen || 0];
+        if (q.job_id) {
+          const open = await db.prepare("SELECT id FROM invoices WHERE job_id = ? AND status IN ('draft','sent') LIMIT 1").bind(q.job_id).first();
+          if (open) return json({ ok: true, id: open.id, existing: true });
+        }
+        const t = invTotals(o.items, q.tax_rate || 0);
+        const r = await db.prepare("INSERT INTO invoices (contact_id, job_id, status, items, subtotal, tax_rate, tax, total, due_date, notes, token, business, created_by) VALUES (?, ?, 'draft', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+          .bind(q.contact_id, q.job_id, JSON.stringify(o.items), t.subtotal, q.tax_rate || 0, t.tax, t.total, addDays(today, 7), `From quote ${q.number}${o.name ? ' (' + o.name + ')' : ''}.`, randHex(16), q.business, user.id).run();
+        const nid = r.meta.last_row_id;
+        await db.prepare('UPDATE invoices SET number = ? WHERE id = ?').bind('JJ-' + (1000 + nid), nid).run();
+        return json({ ok: true, id: nid });
+      }
+      if (!sub && m === 'DELETE') {
+        if (q.status !== 'draft') return json({ ok: false, error: 'Only drafts can be deleted.' }, 400);
+        await db.prepare('DELETE FROM quotes WHERE id = ?').bind(id).run();
+        return json({ ok: true });
+      }
+    }
+  }
+
+  if (res === 'contacts' && id && sub === 'portal' && !isTech) {
+    const c = await db.prepare('SELECT id, portal_token FROM contacts WHERE id = ?').bind(id).first();
+    if (!c) return json({ ok: false, error: 'Not found' }, 404);
+    if (m === 'POST') {
+      const tok = c.portal_token || randHex(16);
+      if (!c.portal_token) await db.prepare('UPDATE contacts SET portal_token = ? WHERE id = ?').bind(tok, id).run();
+      return json({ ok: true, token: tok });
+    }
+    if (m === 'DELETE') {
+      await db.prepare('UPDATE contacts SET portal_token = NULL WHERE id = ?').bind(id).run();
+      return json({ ok: true });
+    }
+  }
+
   if (res === 'invoices') {
     const today = todayET();
     if (!id && m === 'GET') {
@@ -745,7 +869,14 @@ async function api(req, db, user, parts, url, env) {
         db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.contact_id = ? ORDER BY j.id DESC`).bind(id),
         db.prepare('SELECT n.id, n.job_id, n.kind, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? ORDER BY n.id DESC LIMIT 300').bind(id),
       ]);
-      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results });
+      let quotes = [], portal = null;
+      if (!isTech) {
+        const qr = await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.contact_id = ? ORDER BY q.id DESC LIMIT 50`).bind(id).all();
+        quotes = qr.results.map(quoteOut).map((x) => ({ id: x.id, number: x.number, status: x.status, low: x.low, high: x.high, total: x.total, job_id: x.job_id }));
+        const pt = await db.prepare('SELECT portal_token FROM contacts WHERE id = ?').bind(id).first();
+        portal = pt && pt.portal_token;
+      }
+      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, quotes, portal });
     }
     if (id && !sub && m === 'PUT') {
       const f = contactFields(body, true);
@@ -769,6 +900,7 @@ async function api(req, db, user, parts, url, env) {
       await db.batch([
         db.prepare('DELETE FROM notes WHERE contact_id = ?').bind(id),
         db.prepare('DELETE FROM jobs WHERE contact_id = ?').bind(id),
+        db.prepare('DELETE FROM quotes WHERE contact_id = ?').bind(id),
         db.prepare('DELETE FROM contacts WHERE id = ?').bind(id),
       ]);
       return json({ ok: true });
@@ -842,7 +974,8 @@ async function api(req, db, user, parts, url, env) {
         db.prepare('SELECT id, body, author, created_at FROM notes WHERE job_id = ? ORDER BY id DESC').bind(id),
         db.prepare('SELECT id, number, status, total, due_date FROM invoices WHERE job_id = ? ORDER BY id DESC').bind(id),
       ]);
-      return json({ ok: true, job: j, notes: notes.results, invoices: invs.results });
+      const qs = isTech ? { results: [] } : await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.job_id = ? ORDER BY q.id DESC`).bind(id).all();
+      return json({ ok: true, job: j, notes: notes.results, invoices: invs.results, quotes: qs.results.map(quoteOut).map((x) => ({ id: x.id, number: x.number, status: x.status, low: x.low, high: x.high, total: x.total })) });
     }
     if (id && sub === 'text' && m === 'POST') {
       const jb = await db.prepare('SELECT contact_id FROM jobs WHERE id = ?').bind(id).first();
@@ -873,7 +1006,7 @@ async function api(req, db, user, parts, url, env) {
       return json({ ok: true });
     }
     if (id && m === 'DELETE') {
-      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
+      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('UPDATE quotes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
       return json({ ok: true });
     }
   }
@@ -1223,6 +1356,152 @@ ${inv.notes ? `<div class="box">${hesc(inv.notes)}</div>` : ''}
   return new Response(head(`${brand} invoice ${inv.number}`) + body, { headers: withSec({ 'Content-Type': 'text/html; charset=utf-8' }) });
 }
 
+// ---------- quotes and the customer page ----------
+const QUOTE_STATUSES = ['draft', 'sent', 'approved', 'declined'];
+const QUOTE_COLS = 'q.id, q.number, q.contact_id, q.job_id, q.status, q.options, q.tax_rate, q.chosen, q.deposit_pct, q.notes, q.valid_until, q.token, q.business, q.created_by, q.signer, q.created_at, q.updated_at, q.sent_at, q.decided_at, c.name AS contact_name, c.company AS contact_company, c.email AS contact_email, c.phone AS contact_phone, c.address AS contact_address, j.title AS job_title, j.location AS job_location';
+const depositPct = (v) => { const n = parseFloat(String(v ?? '0')); return Number.isFinite(n) && n >= 0 && n <= 100 ? Math.round(n) : 0; };
+function quoteOptions(list) {
+  if (!Array.isArray(list)) return [];
+  return list.slice(0, 3).map((o) => ({ name: oneLine(o && o.name, 60), items: invItems(o && o.items) })).filter((o) => o.items.length);
+}
+function quoteOut(q) {
+  let opts = []; try { opts = JSON.parse(q.options) || []; } catch {}
+  const options = opts.map((o) => ({ name: o.name || '', items: o.items || [], ...invTotals(o.items || [], q.tax_rate || 0) }));
+  const totals = options.map((o) => o.total);
+  const chosen = q.chosen != null && options[q.chosen] ? options[q.chosen] : null;
+  return { ...q, options, low: totals.length ? Math.min(...totals) : 0, high: totals.length ? Math.max(...totals) : 0, total: chosen ? chosen.total : totals.length ? Math.min(...totals) : 0, deposit: chosen && q.deposit_pct ? cents(chosen.total * q.deposit_pct / 100) : 0 };
+}
+const quoteRange = (qo) => (qo.low === qo.high ? money2(qo.low) : `${money2(qo.low)} to ${money2(qo.high)}`);
+
+// Marks a sent quote approved, books the job and moves the client to Won. Returns the job id, or null if it was already closed.
+async function approveQuote(db, q, idx, who, signer) {
+  const qo = quoteOut(q), o = qo.options[idx];
+  const done = await db.prepare("UPDATE quotes SET status = 'approved', chosen = ?, signer = ?, decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status IN ('draft','sent')").bind(idx, signer, q.id).run();
+  if (!done.meta.changes) return null;
+  let jobId = q.job_id;
+  const today = todayET();
+  if (jobId) {
+    await db.prepare("UPDATE jobs SET amount = ?, status = CASE WHEN status = 'quote' THEN 'scheduled' ELSE status END, follow_up = COALESCE(follow_up, ?), updated_at = datetime('now') WHERE id = ?").bind(o.total, today, jobId).run();
+  } else {
+    jobId = await insert(db, 'jobs', { contact_id: q.contact_id, title: oneLine(o.name ? `${o.name} (quote ${q.number})` : `Quote ${q.number}`, 160), status: 'scheduled', amount: o.total, business: q.business, follow_up: today, details: clip(o.items.map((it) => (it.qty !== 1 ? it.qty + ' x ' : '') + it.desc).join('\n'), 4000) });
+    await db.prepare('UPDATE quotes SET job_id = ? WHERE id = ?').bind(jobId, q.id).run();
+  }
+  await db.batch([
+    db.prepare("UPDATE contacts SET kind = 'customer', status = 'won', won_at = datetime('now'), follow_up = COALESCE(follow_up, ?), updated_at = datetime('now') WHERE id = ? AND (kind = 'lead' OR status != 'won')").bind(today, q.contact_id),
+    db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(q.contact_id, jobId, `Quote ${q.number} approved${o.name ? ': ' + o.name : ''} for ${money2(o.total)}. ${who}.${qo.deposit_pct ? ` Deposit asked: ${qo.deposit_pct}% (${money2(cents(o.total * qo.deposit_pct / 100))}).` : ''} Schedule the job.`, signer ? 'Customer page' : 'CRM'),
+  ]);
+  return jobId;
+}
+
+const PUB_CSS = `body{margin:0;background:#f5f6f8;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;color:#1f2328}
+.inv{max-width:720px;margin:1.5rem auto;background:#fff;border:1px solid #e3e6ea;border-radius:12px;padding:1.6rem}
+.top{display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap}.top h1{margin:0;font-size:1.35rem}h2{font-size:1.05rem;margin:1.6rem 0 .4rem}.muted{color:#6a737d}.small{font-size:.85rem}
+.st{display:inline-block;padding:.2rem .6rem;border-radius:6px;font-weight:600;font-size:.85rem;background:#eef1f3}.st.ok{background:#e2f3e7;color:#1d7a3a}.st.no{background:#fbe9e9;color:#a32020}
+table{width:100%;border-collapse:collapse;margin:.6rem 0}th,td{text-align:left;padding:.5rem .3rem;border-bottom:1px solid #eceef1;vertical-align:top}th{font-size:.8rem;color:#6a737d;font-weight:600}
+td.n,th.n{text-align:right;white-space:nowrap}.tot td{border:0;padding:.2rem .3rem}.grand td{font-size:1.1rem;font-weight:700;border-top:2px solid #1f2328}
+.opt{border:1px solid #e3e6ea;border-radius:10px;padding:1rem;margin:1rem 0}.opt.pick{border-color:#0b5f6b;box-shadow:0 0 0 2px #0b5f6b22}.opt h3{margin:0 0 .2rem;font-size:1.05rem}
+.btn{display:inline-block;border:0;background:#0b5f6b;color:#fff;text-decoration:none;font:inherit;font-weight:600;padding:.75rem 1.1rem;border-radius:8px;cursor:pointer}.btn.light{background:#eef1f3;color:#1f2328}
+input,textarea{font:inherit;width:100%;box-sizing:border-box;padding:.6rem;border:1px solid #cfd4da;border-radius:8px;margin:.3rem 0 .6rem}label{font-size:.9rem;font-weight:600}
+.box{background:#f7f8fa;border-radius:8px;padding:.8rem 1rem;white-space:pre-wrap;margin-top:.8rem}.row{display:flex;justify-content:space-between;gap:1rem;padding:.6rem 0;border-bottom:1px solid #eceef1}.row a{color:#0b5f6b;font-weight:600}
+@media print{body{background:#fff}.inv{border:0;margin:0}form{display:none}}`;
+const pubHead = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${hesc(title)}</title><style>${PUB_CSS}</style></head><body>`;
+const pubPage = (title, inner, status = 200) => new Response(pubHead(title) + `<div class="inv">${inner}</div></body></html>`, { status, headers: withSec({ 'Content-Type': 'text/html; charset=utf-8' }) });
+const brandOf = (biz) => (biz === 'J&J Industrial Worx' ? 'J&J Industrial Worx' : 'J&J Coastal Complete');
+const pubTop = (biz, right) => `<div class="top"><div><h1>${hesc(brandOf(biz))}</h1><div class="muted small">J&amp;J Coastal Complete LLC · Madeira Beach, FL<br>727-283-5676 · info@jjcoastalcomplete.pro</div></div><div style="text-align:right">${right}</div></div>`;
+const PUB_FOOT = '<p class="muted small" style="margin-top:1.4rem">Questions? Call or text Jaden at 727-283-5676.</p>';
+const sameOrigin = (req) => {
+  const o = req.headers.get('Origin'), sf = req.headers.get('Sec-Fetch-Site');
+  if (sf && !['same-origin', 'none'].includes(sf)) return false;
+  return !o || o === new URL(req.url).origin;
+};
+const quoteByToken = (db, token) => db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.token = ? AND q.status IN ('sent','approved','declined')`).bind(token).first();
+
+async function quotePage(db, token, msg) {
+  const q = await quoteByToken(db, token);
+  if (!q) return pubPage('Quote', '<h1>This quote is not available</h1><p class="muted">Ask J&amp;J for a new link: call or text 727-283-5676.</p>', 404);
+  const qo = quoteOut(q), today = todayET();
+  const expired = q.status === 'sent' && q.valid_until && q.valid_until < today;
+  const open = q.status === 'sent' && !expired;
+  const who = q.contact_company && q.contact_company !== q.contact_name ? q.contact_company : q.contact_name;
+  const badge = q.status === 'approved' ? '<div class="st ok">Approved</div>' : q.status === 'declined' ? '<div class="st no">Declined</div>' : expired ? '<div class="st">Expired</div>' : '<div class="st">Quote</div>';
+  const optHtml = qo.options.map((o, i) => {
+    const picked = q.status === 'approved' && q.chosen === i;
+    if (q.status === 'approved' && !picked) return '';
+    return `<div class="opt${picked ? ' pick' : ''}">${qo.options.length > 1 || o.name ? `<h3>${hesc(o.name || 'Option ' + (i + 1))}</h3>` : ''}
+<table><thead><tr><th>Work</th><th class="n">Qty</th><th class="n">Price</th><th class="n">Amount</th></tr></thead><tbody>${o.items.map((it) => `<tr><td>${hesc(it.desc)}</td><td class="n">${hesc(it.qty)}</td><td class="n">${money2(it.price)}</td><td class="n">${money2(cents(it.qty * it.price))}</td></tr>`).join('')}</tbody>
+<tfoot>${o.tax ? `<tr class="tot"><td colspan="3" class="n">Subtotal</td><td class="n">${money2(o.subtotal)}</td></tr><tr class="tot"><td colspan="3" class="n">Tax (${hesc(q.tax_rate)}%)</td><td class="n">${money2(o.tax)}</td></tr>` : ''}<tr class="grand"><td colspan="3" class="n">Total</td><td class="n">${money2(o.total)}</td></tr></tfoot></table>
+${q.deposit_pct ? `<p class="small muted">Deposit to start: ${hesc(q.deposit_pct)}% (${money2(cents(o.total * q.deposit_pct / 100))})</p>` : ''}
+${open ? `<form method="post" action="/crm/q/${hesc(token)}/approve"><input type="hidden" name="option" value="${i}"><label>Your name<input name="signer" required minlength="2" maxlength="80" autocomplete="name"></label><button class="btn" type="submit">Approve ${qo.options.length > 1 ? 'this option' : 'this quote'}</button></form>` : ''}</div>`;
+  }).join('');
+  const inner = pubTop(q.business, `${badge}<div><b>${hesc(q.number)}</b></div><div class="muted small">Sent ${hesc(niceDate((q.sent_at || q.created_at).slice(0, 10)))}</div>${open && q.valid_until ? `<div class="small">Good until ${hesc(niceDate(q.valid_until))}</div>` : ''}`) +
+    `<p style="margin-top:1.2rem"><span class="muted small">Prepared for</span><br><b>${hesc(who)}</b>${who !== q.contact_name ? '<br>' + hesc(q.contact_name) : ''}${q.job_location || q.contact_address ? '<br>' + hesc(q.job_location || q.contact_address) : ''}</p>` +
+    (msg ? `<div class="box"><b>${hesc(msg)}</b></div>` : '') +
+    (q.status === 'approved' ? `<p><b>Approved${q.signer ? ' by ' + hesc(q.signer) : ''}${q.decided_at ? ' on ' + hesc(niceDate(q.decided_at.slice(0, 10))) : ''}. Thank you! Jaden will reach out to set the day.</b></p>` : '') +
+    (q.status === 'declined' ? '<p><b>This quote was declined.</b> If you change your mind, call or text 727-283-5676.</p>' : '') +
+    (expired ? '<p><b>This quote has expired.</b> Call or text 727-283-5676 for an updated price.</p>' : '') +
+    (qo.options.length > 1 && open ? '<p class="muted">Pick the option that fits you best.</p>' : '') + optHtml +
+    (q.notes ? `<div class="box">${hesc(q.notes)}</div>` : '') +
+    (open ? `<form method="post" action="/crm/q/${hesc(token)}/decline" style="margin-top:1rem"><button class="btn light" type="submit">No thanks, decline this quote</button></form>` : '') + PUB_FOOT;
+  return pubPage(`${brandOf(q.business)} quote ${q.number}`, inner);
+}
+
+async function quoteAction(req, db, token, action) {
+  if (!sameOrigin(req)) return text('Bad request', 'text/plain', 400);
+  const q = await quoteByToken(db, token);
+  if (!q) return quotePage(db, token);
+  if (q.status !== 'sent' || (q.valid_until && q.valid_until < todayET())) return quotePage(db, token);
+  const form = await req.formData().catch(() => null);
+  if (action === 'decline') {
+    const done = await db.prepare("UPDATE quotes SET status = 'declined', decided_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND status = 'sent'").bind(q.id).run();
+    if (done.meta.changes) await db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(q.contact_id, q.job_id, `Quote ${q.number} was declined by the customer on their quote page.`, 'Customer page').run();
+    return quotePage(db, token, 'Got it. This quote is declined. Thanks for letting us know.');
+  }
+  const idx = Number(form && form.get('option'));
+  const signer = oneLine(form && form.get('signer'), 80);
+  const qo = quoteOut(q);
+  if (!Number.isInteger(idx) || !qo.options[idx] || signer.length < 2) return quotePage(db, token, 'Type your name, then tap Approve.');
+  await approveQuote(db, q, idx, `Approved by ${signer} on the quote page`, signer);
+  return quotePage(db, token);
+}
+
+async function portalPage(db, token, msg) {
+  const c = await db.prepare('SELECT id, name, company, business FROM contacts WHERE portal_token = ?').bind(token).first();
+  if (!c) return pubPage('Your page', '<h1>This page is not available</h1><p class="muted">Ask J&amp;J for a new link: call or text 727-283-5676.</p>', 404);
+  const today = todayET();
+  const [qs, js, is] = await db.batch([
+    db.prepare("SELECT id, number, status, options, tax_rate, chosen, deposit_pct, valid_until, token, sent_at, decided_at FROM quotes WHERE contact_id = ? AND status IN ('sent','approved','declined') ORDER BY id DESC LIMIT 20").bind(c.id),
+    db.prepare("SELECT title, scheduled_for, start_time, location, status FROM jobs WHERE contact_id = ? AND status IN ('scheduled','in_progress') AND (scheduled_for IS NULL OR scheduled_for >= ?) ORDER BY CASE WHEN scheduled_for IS NULL THEN 1 ELSE 0 END, scheduled_for, start_time LIMIT 20").bind(c.id, today),
+    db.prepare("SELECT number, status, total, due_date, token, paid_at FROM invoices WHERE contact_id = ? AND status IN ('sent','paid') ORDER BY id DESC LIMIT 20").bind(c.id),
+  ]);
+  const first = String(c.name || '').split(' ')[0];
+  const t12 = (t) => { if (!t) return ''; const [h, mm] = t.split(':').map(Number); return `${((h + 11) % 12) + 1}:${String(mm).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
+  const inner = pubTop(c.business, '<div class="st">Your page</div>') +
+    `<p style="margin-top:1.2rem">Hi ${hesc(first || 'there')}, here is everything you have with us in one place. Keep this link private.</p>` +
+    (msg ? `<div class="box"><b>${hesc(msg)}</b></div>` : '') +
+    '<h2>Coming up</h2>' + (js.results.length ? js.results.map((j) => `<div class="row"><div><b>${hesc(j.title)}</b><div class="muted small">${hesc(j.location || '')}</div></div><div class="small" style="text-align:right">${j.scheduled_for ? hesc(niceDate(j.scheduled_for)) + (j.start_time ? '<br>' + t12(j.start_time) : '') : 'Day to be set'}</div></div>`).join('') : '<p class="muted">Nothing booked right now.</p>') +
+    '<h2>Quotes</h2>' + (qs.results.length ? qs.results.map((q) => { const qo = quoteOut(q); const st = q.status === 'approved' ? 'Approved' : q.status === 'declined' ? 'Declined' : q.valid_until && q.valid_until < today ? 'Expired' : 'Waiting for you'; return `<div class="row"><div><a href="/crm/q/${hesc(q.token)}">${hesc(q.number)}</a><div class="muted small">${hesc(st)}</div></div><div>${q.status === 'approved' ? money2(qo.total) : hesc(quoteRange(qo))}</div></div>`; }).join('') : '<p class="muted">No quotes yet.</p>') +
+    '<h2>Invoices</h2>' + (is.results.length ? is.results.map((v) => `<div class="row"><div><a href="/crm/i/${hesc(v.token)}">${hesc(v.number)}</a><div class="muted small">${v.status === 'paid' ? 'Paid' + (v.paid_at ? ' ' + hesc(niceDate(v.paid_at.slice(0, 10))) : '') : v.due_date ? 'Due ' + hesc(niceDate(v.due_date)) : 'Due on receipt'}</div></div><div>${money2(v.total)}</div></div>`).join('') : '<p class="muted">No invoices yet.</p>') +
+    `<h2>Need something else?</h2><form method="post" action="/crm/c/${hesc(token)}/request"><label>What do you need?<textarea name="details" rows="3" required minlength="5" maxlength="2000" placeholder="For example: the back gate sticks, can you take a look next week?"></textarea></label><label>Best day for you (optional)<input name="when" type="date" min="${today}"></label><button class="btn" type="submit">Send request</button></form>` + PUB_FOOT;
+  return pubPage(`${brandOf(c.business)}: your page`, inner);
+}
+
+async function portalRequest(req, db, token) {
+  if (!sameOrigin(req)) return text('Bad request', 'text/plain', 400);
+  const c = await db.prepare('SELECT id FROM contacts WHERE portal_token = ?').bind(token).first();
+  if (!c) return portalPage(db, token);
+  const form = await req.formData().catch(() => null);
+  const details = clip(form && form.get('details'), 2000);
+  const when = dateOrNull(form && form.get('when'));
+  if (details.length < 5) return portalPage(db, token, 'Tell us a little about what you need, then tap Send.');
+  const recent = await db.prepare("SELECT COUNT(*) AS n FROM notes WHERE contact_id = ? AND author = 'Customer page' AND created_at > datetime('now','-1 day')").bind(c.id).first();
+  if (recent && recent.n >= 5) return portalPage(db, token, 'We got your requests. Jaden will be in touch soon, or call 727-283-5676.');
+  await db.batch([
+    db.prepare('INSERT INTO notes (contact_id, body, author) VALUES (?, ?, ?)').bind(c.id, `New request from their customer page${when ? ' (best day ' + when + ')' : ''}:\n${details}`, 'Customer page'),
+    db.prepare("UPDATE contacts SET follow_up = ?, updated_at = datetime('now') WHERE id = ?").bind(todayET(), c.id),
+  ]);
+  return portalPage(db, token, 'Thanks! Your request is in. Jaden will reach out soon.');
+}
+
 // ---------- router ----------
 export async function handle(context) {
   const { request: req, env } = context;
@@ -1247,6 +1526,12 @@ export async function handle(context) {
   // Customer invoice page: only reachable with the invoice's long random link, and only once it has been sent.
   const im = /^\/i\/([0-9a-f]{32})$/.exec(path);
   if (im && req.method === 'GET') return invoicePage(db, im[1]);
+  const qm = /^\/q\/([0-9a-f]{32})(?:\/(approve|decline))?$/.exec(path);
+  if (qm && req.method === 'GET' && !qm[2]) return quotePage(db, qm[1]);
+  if (qm && req.method === 'POST' && qm[2]) return quoteAction(req, db, qm[1], qm[2]);
+  const pm = /^\/c\/([0-9a-f]{32})(?:\/(request))?$/.exec(path);
+  if (pm && req.method === 'GET' && !pm[2]) return portalPage(db, pm[1]);
+  if (pm && req.method === 'POST' && pm[2]) return portalRequest(req, db, pm[1]);
 
   if (path.startsWith('/twilio/') && req.method === 'POST') return twilioWebhook(req, db, env, path, context);
   const isApi = path.startsWith('/api/');
