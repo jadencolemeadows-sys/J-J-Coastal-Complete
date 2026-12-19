@@ -16,7 +16,7 @@ const clip = (v, n) => String(v == null ? '' : v).replace(/[\u0000-\u0008\u000B\
 const oneLine = (v, n) => clip(v, n).replace(/[\r\n]+/g, ' ');
 const esc = (s) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-export async function onRequestPost({ request, env, waitUntil }) {
+export async function onRequestPost({ request, env }) {
   const len = Number(request.headers.get('Content-Length') || 0);
   if (len > MAX_BODY) return json({ ok: false, error: 'too_large' }, 413);
   let d;
@@ -30,8 +30,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
     vehicle: oneLine(d.vehicle, 100), what: clip(d.what, 2000), page: oneLine(d.page, 100),
   };
   if (!f.name || !f.phone || !f.location || !f.what) return json({ ok: false, error: 'missing_fields' }, 400);
-  toCrm({ ...f, form: 'emergency', sms_consent: oneLine(d.sms_consent, 10) }, waitUntil);
-  if (!env.RESEND_API_KEY) return json({ ok: false, error: 'not_configured' }, 503);
+  const inCrm = await toCrm({ ...f, form: 'emergency', sms_consent: oneLine(d.sms_consent, 10) });
+  if (!env.RESEND_API_KEY) return inCrm ? json({ ok: true }) : json({ ok: false, error: 'not_configured' }, 503);
 
   const attachments = [];
   for (const p of (Array.isArray(d.photos) ? d.photos : []).slice(0, 3)) {
@@ -60,7 +60,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
       text, html, attachments,
     }),
   });
-  if (!r.ok) return json({ ok: false, error: 'send_failed' }, 502);
+  if (!r.ok) return inCrm ? json({ ok: true }) : json({ ok: false, error: 'send_failed' }, 502);
   return json({ ok: true });
 }
 
@@ -69,11 +69,16 @@ export async function onRequestGet() {
 }
 
 // Sends a copy of each request to Jaden's private J&J CRM so it shows up there as a new lead.
-// It runs after the reply to the visitor, and the form works the same if the CRM is down.
+// Answers true when the CRM saved it. Waits at most 8 seconds, and the form still works if the CRM is down.
 const CRM_INTAKE = 'https://crm.j-j-coastal-complete.pages.dev/crm/intake';
-function toCrm(body, waitUntil) {
-  const p = fetch(CRM_INTAKE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    .then((r) => { if (!r.ok) console.log('crm intake', r.status); })
-    .catch((e) => console.log('crm intake failed', e && e.message));
-  if (typeof waitUntil === 'function') waitUntil(p);
+async function toCrm(body) {
+  try {
+    const r = await fetch(CRM_INTAKE, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) });
+    if (!r.ok) { console.log('crm intake', r.status); return false; }
+    const d = await r.json().catch(() => ({}));
+    return !!d.ok;
+  } catch (e) {
+    console.log('crm intake failed', e && e.message);
+    return false;
+  }
 }
