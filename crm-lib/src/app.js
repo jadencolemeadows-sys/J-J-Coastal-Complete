@@ -912,7 +912,8 @@
   function stripeSettings() {
     if (ME.role !== 'owner') return Promise.resolve('');
     return api('stripe').then(function (t) {
-      return '<section class="card" id="stripecard"><h2>Card and bank payments (Stripe)</h2>' +
+      return '<section class="card"><h2>Banking (Mercury)</h2><p class="muted small">Paste your Mercury read-only token on the Banking page to see balances and deposits here. The CRM can only look, never move money.</p><a class="btn solid wide" href="#/bank">Open Banking</a></section>' +
+        '<section class="card" id="stripecard"><h2>Card and bank payments (Stripe)</h2>' +
         (t.connected ? '<p>Connected' + (t.live ? '' : ' in <b>test mode</b>') + ' (key ending ' + esc(t.key_end) + '). Every invoice you send gets a Pay button for card or bank transfer, and it marks itself paid when the money comes in' + (t.webhook ? '' : ' (checked each time you open Invoices)') + '.</p><div class="acts"><button class="btn" id="stsync">Check for payments now</button><button class="btn" id="stoff">Disconnect Stripe</button></div>' :
           '<p class="muted small">Paste a restricted key from Stripe. It can make pay links and read payments, but it can never move money out. Stripe sends payments to the bank account set in your Stripe payout settings.</p>') +
         '<form id="stf" class="form"><label>Stripe restricted key<input name="key" type="password" maxlength="300" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'rk_live_...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace key' : 'Connect Stripe') + '</button></form></section>';
