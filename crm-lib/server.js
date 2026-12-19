@@ -77,13 +77,14 @@ const orNull = (v) => (v === '' || v == null ? null : v);
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v);
 const dateOrNull = (v) => (isDate(v) ? v : null);
 
-const LEAD_STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost', 'outreach', 'prospect'];
+const LEAD_STATUSES = ['new', 'contacted', 'quoted', 'won', 'lost', 'outreach', 'prospect', 'c1', 'c2', 'c3', 'i1', 'i2', 'i3'];
+const OPEN_PIPE = "('new','contacted','quoted','c1','c2','c3','i1','i2','i3')";
 const BUSINESSES = ['J&J Coastal', 'J&J Industrial Worx'];
 export function bizFor(service) { return /industrial|millwright|welding|fabricat/i.test(service || '') ? 'J&J Industrial Worx' : 'J&J Coastal'; }
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location'];
+const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
@@ -809,7 +810,7 @@ async function api(req, db, user, parts, url, env) {
         await db.batch([
           db.prepare("UPDATE quotes SET status = 'sent', sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").bind(id),
           db.prepare('INSERT INTO notes (contact_id, job_id, body, author) VALUES (?, ?, ?, ?)').bind(q.contact_id, q.job_id, `Quote ${q.number} sent by ${via} (${quoteRange(qo)}).`, user.name || user.username),
-          db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect')").bind(q.contact_id),
+          db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect','c1','c2','c3','i1','i2','i3')").bind(q.contact_id),
         ]);
         return json({ ok: true });
       }
@@ -981,9 +982,25 @@ async function api(req, db, user, parts, url, env) {
     const rows = await db.prepare(`SELECT ${CONTACT_COLS},
         (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = contacts.id) AS last_touch,
         (SELECT SUM(amount) FROM jobs j WHERE j.contact_id = contacts.id AND j.status = 'quote') AS quoted_amount
-      FROM contacts WHERE (?1 IS NULL OR business = ?1) AND ((status IN ('new','contacted','quoted') AND kind = 'lead') OR (status = 'won' AND won_at >= datetime('now','-30 days')) OR (status = 'lost' AND kind = 'lead' AND updated_at >= datetime('now','-30 days')))
+      FROM contacts WHERE (?1 IS NULL OR business = ?1) AND ((status IN ${OPEN_PIPE} AND kind = 'lead') OR (status = 'won' AND won_at >= datetime('now','-30 days')) OR (status = 'lost' AND kind = 'lead' AND updated_at >= datetime('now','-30 days')))
       ORDER BY urgent DESC, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, updated_at DESC LIMIT 600`).bind(biz).all();
-    return json({ ok: true, contacts: rows.results });
+    return json({ ok: true, contacts: rows.results, stages: await pipeStages(db, biz) });
+  }
+  if (res === 'pipelines') {
+    if (m === 'GET') return json({ ok: true, config: await pipeConfig(db), stages: await pipeStages(db, null) });
+    if (m === 'PUT') {
+      if (isTech) return deny();
+      const cfg = {};
+      for (const b of BUSINESSES) {
+        const src = (body && body[b]) || {}, labels = {}, custom = [];
+        for (const k of ['new', 'contacted', 'quoted', 'won', 'lost']) { const v = oneLine(src.labels && src.labels[k], 30); if (v) labels[k] = v; }
+        const keys = b === 'J&J Coastal' ? ['c1', 'c2', 'c3'] : ['i1', 'i2', 'i3'];
+        (Array.isArray(src.custom) ? src.custom : []).slice(0, 3).forEach((v, i) => { const l = oneLine(v, 30); if (l) custom.push({ key: keys[i], label: l }); });
+        cfg[b] = { labels, custom };
+      }
+      await db.prepare("INSERT INTO settings (key, value) VALUES ('pipelines', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(JSON.stringify(cfg)).run();
+      return json({ ok: true });
+    }
   }
 
   if (res === 'calls' && m === 'GET') {
@@ -992,7 +1009,7 @@ async function api(req, db, user, parts, url, env) {
     const list = ['today', 'pipeline', 'prospects', 'customers'].includes(url.searchParams.get('list')) ? url.searchParams.get('list') : 'today';
     const cond = {
       today: `((follow_up IS NOT NULL AND follow_up <= ?2 AND status NOT IN ('outreach','lost')) OR (kind = 'lead' AND status = 'new' AND follow_up IS NULL))`,
-      pipeline: `kind = 'lead' AND status IN ('new','contacted','quoted')`,
+      pipeline: `kind = 'lead' AND status IN ${OPEN_PIPE}`,
       prospects: `status = 'prospect'`,
       customers: `kind = 'customer'`,
     }[list];
@@ -1215,7 +1232,7 @@ async function api(req, db, user, parts, url, env) {
       if ('__assign' in body) f.assigned_to = body.__assign;
       if (!BUSINESSES.includes(body.business) && !body.service) { const cb = await db.prepare('SELECT business FROM contacts WHERE id = ?').bind(cid).first(); if (cb && cb.business) f.business = cb.business; }
       const newId = await insert(db, 'jobs', f);
-      if (f.status === 'quote') await db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect')").bind(cid).run();
+      if (f.status === 'quote') await db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect','c1','c2','c3','i1','i2','i3')").bind(cid).run();
       else if (f.status !== 'lost') await db.prepare("UPDATE contacts SET kind = 'customer', status = 'won', won_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND kind = 'lead'").bind(cid).run();
       if (f.status === 'scheduled' && f.scheduled_for) await queueText(db, 'job_scheduled', cid, newId);
       return json({ ok: true, id: newId });
@@ -1565,7 +1582,7 @@ async function applyJarvis(db, user, acts) {
         if (!f.title) continue;
         f.contact_id = cid;
         const jid = await insert(db, 'jobs', f);
-        if (f.status === 'quote') await db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect')").bind(cid).run();
+        if (f.status === 'quote') await db.prepare("UPDATE contacts SET status = 'quoted', updated_at = datetime('now') WHERE id = ? AND kind = 'lead' AND status IN ('new','contacted','outreach','prospect','c1','c2','c3','i1','i2','i3')").bind(cid).run();
         else await db.prepare("UPDATE contacts SET kind = 'customer', status = 'won', won_at = datetime('now'), updated_at = datetime('now') WHERE id = ? AND kind = 'lead'").bind(cid).run();
         if (f.status === 'scheduled' && f.scheduled_for) await queueText(db, 'job_scheduled', cid, jid);
         a.done = true; a.link = '#/job/' + jid;
@@ -1871,6 +1888,20 @@ const SCAN_CATS = {
   property: { label: 'Property managers and rentals', q: ['nwr["office"~"property_management|estate_agent"]', 'nwr["tourism"~"guest_house|apartment|motel"]'], match: (t) => tagHas(t, 'office', /property|estate/) || tagHas(t, 'tourism', /guest_house|apartment|motel/) },
   hospitality: { label: 'Hotels and restaurants', q: ['nwr["tourism"="hotel"]', 'nwr["amenity"="restaurant"]'], match: (t) => tagHas(t, 'tourism', /hotel/) || tagHas(t, 'amenity', /restaurant/) },
 };
+
+// ---------- pipeline stages ----------
+async function pipeConfig(db) {
+  const r = await db.prepare("SELECT value FROM settings WHERE key = 'pipelines'").first();
+  let c = {}; try { c = r ? JSON.parse(r.value) : {}; } catch {}
+  for (const b of BUSINESSES) c[b] = { labels: (c[b] && c[b].labels) || {}, custom: (c[b] && c[b].custom) || [] };
+  return c;
+}
+async function pipeStages(db, biz) {
+  const c = await pipeConfig(db), std = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
+  const list = biz ? [biz] : BUSINESSES, lab = (k, d) => { for (const b of list) if (c[b].labels[k]) return c[b].labels[k]; return d; };
+  const custom = []; for (const b of list) for (const x of c[b].custom) custom.push([x.key, x.label + (biz ? '' : b === 'J&J Industrial Worx' ? ' (Industrial)' : ' (Coastal)')]);
+  return [[std[0][0], lab('new', 'New')], [std[1][0], lab('contacted', 'Contacted')], ...custom, [std[2][0], lab('quoted', 'Quoted')], [std[3][0], lab('won', 'Won')], [std[4][0], lab('lost', 'Lost')]];
+}
 
 // ---------- router ----------
 export async function handle(context) {

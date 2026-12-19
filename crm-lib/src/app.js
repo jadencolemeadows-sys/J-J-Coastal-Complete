@@ -506,6 +506,25 @@
       hookTextingSettings();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
+      if (!tech) api('pipelines').then(function (P) {
+        var box = document.createElement('section'); box.className = 'card';
+        var std = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
+        box.innerHTML = '<h2>Pipeline stages</h2><p class="muted small">Each business has its own pipeline. Rename the stages, or add up to 3 of your own between Contacted and Quoted, like Site visit or Proposal sent. Leave a box empty to keep the standard name.</p>' +
+          ['J&J Coastal', 'J&J Industrial Worx'].map(function (b, bi) {
+            var c = P.config[b] || { labels: {}, custom: [] };
+            return '<fieldset class="pipecfg" data-b="' + esc(b) + '"><legend>' + esc(b) + '</legend><div class="two">' + std.map(function (x) { return '<label>' + x[1] + '<input data-lab="' + x[0] + '" maxlength="30" placeholder="' + x[1] + '" value="' + esc(c.labels[x[0]] || '') + '"></label>'; }).join('') + '</div>' +
+              '<div class="two">' + [0, 1, 2].map(function (i) { return '<label>Your stage ' + (i + 1) + '<input data-cus="' + i + '" maxlength="30" placeholder="' + (bi ? ['Site walk', 'Bid sent', 'Waiting on PO'][i] : ['Site visit', 'Proposal sent', 'Waiting on parts'][i]) + '" value="' + esc((c.custom[i] && c.custom[i].label) || '') + '"></label>'; }).join('') + '</div></fieldset>';
+          }).join('') + '<button class="btn solid" id="pipesave">Save stages</button>';
+        view.appendChild(box);
+        document.getElementById('pipesave').addEventListener('click', function () {
+          var body = {};
+          [].forEach.call(box.querySelectorAll('.pipecfg'), function (fs) {
+            var labels = {}; [].forEach.call(fs.querySelectorAll('[data-lab]'), function (i) { labels[i.getAttribute('data-lab')] = i.value; });
+            body[fs.getAttribute('data-b')] = { labels: labels, custom: [].map.call(fs.querySelectorAll('[data-cus]'), function (i) { return i.value; }) };
+          });
+          api('pipelines', { method: 'PUT', body: body }).then(function () { return api('pipelines'); }).then(function (p) { applyStages(p.stages); toast('Stages saved'); }).catch(fail);
+        });
+      }).catch(function () {});
       api('location').then(function (L) {
         var box = document.createElement('section'); box.className = 'card';
         box.innerHTML = '<h2>Location sharing</h2><label class="check"><input type="checkbox" id="geosw"' + (L.consent ? ' checked' : '') + '> Share this phone\'s location with the office only while my job timer is running</label><p class="muted small">Off the clock nothing is shared. Turning this off removes your last location.</p>';
@@ -542,15 +561,18 @@
   function pipeline() {
     setTab('pipeline');
     return api('pipeline').then(function (d) {
+      if (d.stages) BOARD = d.stages;
       var cols = {}; BOARD.forEach(function (s) { cols[s[0]] = []; });
       d.contacts.forEach(function (c) { if (cols[c.status]) cols[c.status].push(c); });
-      view.innerHTML = '<div class="bar"><h1>Pipeline</h1><a class="btn sm" href="#/new/lead">+ Lead</a></div>' +
+      view.innerHTML = '<div class="bar"><h1>Pipeline' + (curBiz() ? ': ' + esc(curBiz()) : '') + '</h1><div class="acts"><a class="btn sm" href="#/settings">Edit stages</a><a class="btn sm" href="#/new/lead">+ Lead</a></div></div>' +
+        '<div class="chips">' + [['', 'Both businesses'], ['J&J Coastal', 'J&J Coastal'], ['J&J Industrial Worx', 'J&J Industrial Worx']].map(function (x) { return '<button class="chip' + (curBiz() === x[0] ? ' on' : '') + '" data-pbiz="' + esc(x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>' +
         '<div class="board">' + BOARD.map(function (s) {
           var list = cols[s[0]], tot = list.reduce(function (a, c) { return a + (Number(c.quoted_amount) || 0); }, 0);
           return '<section class="col" data-col="' + s[0] + '"><h2>' + s[1] + ' <span class="muted">' + list.length + (tot ? ' · ' + money(tot) : '') + '</span></h2>' +
             (list.map(pipeCard).join('') || '<p class="muted small">Nothing here</p>') + '</section>';
         }).join('') + '</div>' +
         '<p class="muted small pad">Drag a card to another column, or change Move to on the card. Won and lost show the last 30 days. Cold emails and prospects stay off until they reply.</p>';
+      [].forEach.call(view.querySelectorAll('[data-pbiz]'), function (b) { b.addEventListener('click', function () { try { localStorage.setItem('jjcrm_biz', b.getAttribute('data-pbiz')); } catch (e) {} var bs2 = document.getElementById('bizswitch'); if (bs2) bs2.value = b.getAttribute('data-pbiz'); pipeline().catch(fail); }); });
       function move(id, st) {
         api('contacts/' + id, { method: 'PUT', body: { status: st } }).then(function () { toast(st === 'won' ? 'Won, now a customer' : 'Moved'); return pipeline(); }).catch(fail);
       }
@@ -1007,6 +1029,14 @@
     if (/marine|boat|jet/.test(s)) return 'marine';
     if (/mechanic|auto|car|truck|brake/.test(s)) return 'mobile mechanic';
     return 'handyman';
+  }
+  function applyStages(st) {
+    if (!st) return;
+    var extra = st.filter(function (x) { return !/^(new|contacted|quoted|won|lost)$/.test(x[0]); });
+    var lab = {}; st.forEach(function (x) { lab[x[0]] = x[1]; });
+    LEAD_ST = [['new', lab.new || 'New'], ['contacted', lab.contacted || 'Contacted']].concat(extra).concat([['quoted', lab.quoted || 'Quoted'], ['won', lab.won || 'Won'], ['lost', lab.lost || 'Lost'], ['outreach', 'Cold email'], ['prospect', 'Prospect']]);
+    PIPE_ST = LEAD_ST.slice(0, 5 + extra.length);
+    BOARD = PIPE_ST.slice();
   }
   // ---------- tasks, team map, banking, county scanner ----------
   function tasksCard(list) {
@@ -1507,5 +1537,6 @@
     if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (['home', 'jobs', 'invoices', 'settings', 'time'].indexOf(t) < 0) a.style.display = 'none'; });
     if (ME.role === 'tech' && fab) fab.remove();
     if (ME.role === 'tech' && bs) bs.style.display = 'none';
+    return api('pipelines').then(function (p) { applyStages(p.stages); }).catch(function () {});
   }).catch(function () {}).then(route);
 })();
