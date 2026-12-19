@@ -139,7 +139,7 @@
       }
       var follow = d.follow_contacts.map(contactRow).join('') + d.follow_jobs.map(jobRow).join('');
       view.innerHTML =
-        '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet or paste a list</span></a><a class="bigbtn alt" href="#/scan"><b>Scan a county</b><span>Find businesses on the map</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add a lead</b><span>One person or business</span></a></div>' +
+        '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet or paste a list</span></a><a class="bigbtn alt" href="#/addleads"><b>Scan a county</b><span>Find businesses on the map</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add a lead</b><span>One person or business</span></a></div>' +
         tasksCard(d.tasks || []) +
         '<div class="stats">' +
         '<a class="stat" href="#/leads"><b>' + d.counts.open_leads + '</b><span>Open leads</span></a>' +
@@ -155,7 +155,8 @@
         }).join('') + '</section>' : '') +
         section('Follow up today', follow, 'Nothing due. You are caught up.') +
         section('New leads', d.new_leads.map(contactRow).join(''), 'No new leads right now. Requests from the website land here.') +
-        section('Coming up', d.upcoming.map(jobRow).join(''), 'No jobs on the schedule yet.');
+        section('Coming up', d.upcoming.map(jobRow).join(''), 'No jobs on the schedule yet.') +
+        '<a class="leadbar" href="#/addleads">Add leads / Scrape data</a>';
       [].forEach.call(view.querySelectorAll('[data-send]'), function (b) { b.addEventListener('click', function () { sendText(d.texts[+b.getAttribute('data-send')], function () { setTimeout(home, 800); }); }); });
       [].forEach.call(view.querySelectorAll('[data-skip]'), function (b) { b.addEventListener('click', function () { api('texts/' + b.getAttribute('data-skip'), { method: 'POST', body: { status: 'skipped' } }).then(home).catch(fail); }); });
       hookTasks(home);
@@ -1287,18 +1288,23 @@
 
   var STATES = [['12', 'Florida'], ['01', 'Alabama'], ['13', 'Georgia'], ['45', 'South Carolina'], ['37', 'North Carolina'], ['47', 'Tennessee'], ['28', 'Mississippi'], ['22', 'Louisiana'], ['48', 'Texas'], ['30', 'Montana'], ['16', 'Idaho'], ['56', 'Wyoming']];
   var SCAN_GOALS = [['calls', 'Call list'], ['emails', 'Intro emails'], ['mail', 'Mailers or drop-ins'], ['save', 'Just save them']];
-  function scanner(st) {
-    setTab('scan'); st = /^\d{2}$/.test(st || '') ? st : '12';
+  function scanner(st, hub) {
+    setTab(hub ? 'addleads' : 'scan'); st = /^\d{2}$/.test(st || '') ? st : '12';
     return Promise.all([api('geo/counties?state=' + st), api('scan')]).then(function (rr) {
       var g = rr[0], info = rr[1], picked = null, cats = {}, goal = 'calls';
-      view.innerHTML = '<div class="bar"><h1>Market scanner</h1><select id="scst" aria-label="State">' + opts(STATES, st) + '</select></div>' +
+      view.innerHTML = (hub ? '<div class="bar"><h1>Add leads / Scrape data</h1></div>' +
+          '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet, CSV or paste a list</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add one lead</b><span>A person or business</span></a><a class="bigbtn alt" href="#scmapbar"><b>Scan a county</b><span>Tap the map below</span></a></div>' : '') +
+        '<div class="bar" id="scmapbar"><' + (hub ? 'h2' : 'h1') + '>' + (hub ? 'Scan a county' : 'Market scanner') + '</' + (hub ? 'h2' : 'h1') + '><select id="scst" aria-label="State">' + opts(STATES, st) + '</select></div>' +
         '<p class="muted pad small">Tap a county. Jarvis asks what you are looking for, then pulls public business listings into a list you check before anything is added.</p>' +
         '<section class="card scanmap"><svg viewBox="0 0 ' + g.width + ' ' + g.height + '" role="img" aria-label="County map">' + g.counties.map(function (c) { return '<path d="' + c.d + '" data-f="' + c.fips + '" data-n="' + esc(c.name) + '"><title>' + esc(c.name) + '</title></path>'; }).join('') + '</svg>' +
         '<select id="sccounty" aria-label="Or pick a county">' + opts(g.counties.map(function (c) { return [c.fips, c.name + ' County']; }), '', 'Or pick a county from the list') + '</select></section>' +
         '<section class="card" id="scask" hidden></section><section class="card" id="scres" hidden></section>' +
         '<section class="card list"><h2>Past scans</h2>' + (info.scans.map(function (s) { return '<div class="row"><div class="row-main"><b>' + esc(s.county) + ': ' + esc(s.what) + '</b><span class="sub">' + esc(when(s.created_at) + ' · found ' + s.found + (s.added ? ' · added ' + s.added : '')) + '</span></div></div>'; }).join('') || '<p class="muted small">No scans yet.</p>') + '</section>';
+      if (hub) view.insertAdjacentHTML('beforeend', '<section class="card"><h2>Other public lists</h2><p class="small">Florida business filings are public on <a target="_blank" rel="noopener" href="https://dos.fl.gov/sunbiz/">Sunbiz</a>. Your county property appraiser can give you a property list as a spreadsheet; bring either one in with <a href="#/import">Upload leads</a>.</p><p class="muted small">Vehicle registration and DMV records are left out on purpose: federal law (the Driver\'s Privacy Protection Act) bars using them for marketing. Texts only go to people who opted in, so use these lists for calls, mailers, emails and drop-ins.</p></section>');
       var svg = view.querySelector('.scanmap svg'), ask = document.getElementById('scask'), resBox = document.getElementById('scres');
-      document.getElementById('scst').addEventListener('change', function (e) { location.hash = '#/scan/' + e.target.value; });
+      document.getElementById('scst').addEventListener('change', function (e) { location.hash = (hub ? '#/addleads/' : '#/scan/') + e.target.value; });
+      var jump = view.querySelector('a[href="#scmapbar"]');
+      if (jump) jump.addEventListener('click', function (e) { e.preventDefault(); document.getElementById('scmapbar').scrollIntoView({ behavior: 'smooth' }); });
       function pick(fips) {
         var c = g.counties.filter(function (x) { return x.fips === fips; })[0]; if (!c) return;
         picked = c;
@@ -1671,6 +1677,7 @@
       case 'map': p = teamMap(); break;
       case 'bank': p = bank(); break;
       case 'scan': p = scanner(h[1]); break;
+      case 'addleads': p = scanner(h[1], true); break;
       case 'ads': p = ads(); break;
       case 'ad': p = ad(h[1]); break;
       case 'quote': p = quote(h[1]); break;
