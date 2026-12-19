@@ -20,7 +20,7 @@
       var d={};
       [].forEach.call(f.elements,function(el){
         if(!el.name||el.type==='file'||el.type==='submit') return;
-        d[el.name]=(el.value||'').trim();
+        d[el.name]=el.type==='checkbox'?(el.checked?'Yes':'No'):(el.value||'').trim();
       });
       return d;
     }

@@ -11,9 +11,9 @@ const MAX_BODY = 16 * 1024 * 1024;
 const MAX_PHOTO_B64 = 4 * 1024 * 1024;
 
 const SERVICES = {
-  industrial: { label: 'Industrial job', fields: [['company', 'Company or plant'], ['name', 'Name'], ['role', 'Role'], ['phone', 'Phone'], ['email', 'Email'], ['location', 'Site location'], ['work', 'Type of work'], ['equipment', 'Equipment'], ['when', 'When'], ['what', 'Job details']], need: ['company', 'name', 'phone', 'email', 'location', 'what'] },
-  mechanic: { label: 'Mobile mechanic job', fields: [['name', 'Name'], ['phone', 'Phone'], ['email', 'Email'], ['vehicle_type', 'Type'], ['vehicle', 'Year, make, model'], ['engine', 'Engine or outboard'], ['location', 'Where it is'], ['when', 'When'], ['what', "What's going on"]], need: ['name', 'phone', 'vehicle', 'location', 'what'] },
-  handyman: { label: 'Handyman job', fields: [['name', 'Name'], ['phone', 'Phone'], ['email', 'Email'], ['location', 'Address or town'], ['work', 'Type of job'], ['property', 'Property'], ['when', 'When'], ['what', 'Job details']], need: ['name', 'phone', 'location', 'what'] },
+  industrial: { label: 'Industrial job', fields: [['company', 'Company or plant'], ['name', 'Name'], ['role', 'Role'], ['phone', 'Phone'], ['email', 'Email'], ['location', 'Site location'], ['work', 'Type of work'], ['equipment', 'Equipment'], ['when', 'When'], ['what', 'Job details'], ['sms_consent', 'Agreed to texts']], need: ['company', 'name', 'phone', 'email', 'location', 'what'] },
+  mechanic: { label: 'Mobile mechanic job', fields: [['name', 'Name'], ['phone', 'Phone'], ['email', 'Email'], ['vehicle_type', 'Type'], ['vehicle', 'Year, make, model'], ['engine', 'Engine or outboard'], ['location', 'Where it is'], ['when', 'When'], ['what', "What's going on"], ['sms_consent', 'Agreed to texts']], need: ['name', 'phone', 'vehicle', 'location', 'what'] },
+  handyman: { label: 'Handyman job', fields: [['name', 'Name'], ['phone', 'Phone'], ['email', 'Email'], ['location', 'Address or town'], ['work', 'Type of job'], ['property', 'Property'], ['when', 'When'], ['what', 'Job details'], ['sms_consent', 'Agreed to texts']], need: ['name', 'phone', 'location', 'what'] },
 };
 
 const json = (obj, status = 200) =>

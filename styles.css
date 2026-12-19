@@ -1103,3 +1103,4 @@ html.js .rv.in { opacity: 1; transform: none; }
 section.alt + section.alt { background: var(--slate-d); }
 section.alt + section.alt + section.alt { background: var(--slate); }
 section.alt + section.alt + section.alt + section.alt { background: var(--slate-d); }
+.smsok{margin:.6rem 0 .9rem;font-size:.88rem;line-height:1.45}.smsok label{display:flex;gap:.55rem;align-items:flex-start;font-weight:400}.smsok input{margin-top:.2rem;width:1.1rem;height:1.1rem;flex:0 0 auto}
