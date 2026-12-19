@@ -1,5 +1,6 @@
 // Saves a website form request into the private CRM (Cloudflare D1, binding DB).
 // Never throws: the public form keeps working exactly as before if the CRM is not set up.
+import { queueText } from './texts.js';
 
 export function todayET(d = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
@@ -35,6 +36,7 @@ export async function saveLead(env, lead) {
     }
     await db.prepare('INSERT INTO notes (contact_id, body, author) VALUES (?, ?, ?)')
       .bind(id, (lead.note || '').slice(0, 6000), lead.source || 'Website form').run();
+    if (!existing) await queueText(db, 'new_lead', id, null, today);
     return true;
   } catch (e) {
     console.log('crm saveLead failed', e && e.message);

@@ -42,7 +42,7 @@ export async function onRequestPost({ request, env }) {
   if (f.email && !EMAIL_RE.test(f.email)) return json({ ok: false, error: 'bad_email' }, 400);
   {
     const kind = (f.vehicle_type || '').toLowerCase();
-    const service = d.service === 'industrial' ? 'Industrial' : d.service === 'handyman' ? 'Handyman / home'
+    const service = d.service === 'industrial' ? 'Industrial / Millwright' : d.service === 'handyman' ? 'Handyman / home'
       : (kind.includes('boat') || kind.includes('jet')) ? 'Marine' : 'Mobile mechanic';
     const lines = S.fields.filter(([k]) => f[k]).map(([k, label]) => `${label}: ${f[k]}`);
     const nphotos = (Array.isArray(d.photos) ? d.photos : []).length;

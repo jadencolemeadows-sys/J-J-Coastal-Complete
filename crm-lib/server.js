@@ -4,6 +4,7 @@
 // except the sign-in page, the first-time setup page and the tiny files they load.
 import { APP_JS, APP_CSS, LOGIN_JS } from './ui.js';
 import { todayET } from './leads.js';
+import { ensureAutomations, queueText, queueDayBefore } from './texts.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -14,7 +15,7 @@ const SEC_HEADERS = {
   'Cache-Control': 'no-store, private',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 const withSec = (headers = {}) => ({ ...SEC_HEADERS, ...headers });
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: withSec({ 'Content-Type': 'application/json', ...extra }) });
@@ -97,9 +98,12 @@ ${mode === 'setup' ? `<h1>Set up your sign-in</h1><p class="muted">Enter the set
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const APP_HTML = `${head('J&J CRM')}<body><div id="app"><header class="top"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><nav class="topnav"><a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/settings" data-tab="settings">Settings</a></nav><a href="#/new" class="btn add">+ Add</a></header>
-<main id="view"><p class="muted pad">Loading...</p></main>
-<nav class="tabs"><a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/new" class="plus" aria-label="Add">+</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a></nav></div>
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const APP_HTML = `${head('J&J CRM')}<body><div id="app">
+<header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
+<aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><nav class="sidenav">${NAV}</nav></aside>
+<div class="scrim" id="scrim"></div>
+<main id="view"><p class="muted pad">Loading...</p></main></div>
 <script src="/crm/app.js"></script></body></html>`;
 
 const MANIFEST = JSON.stringify({
@@ -157,7 +161,7 @@ async function handleSetup(req, db) {
 
 // ---------- data API (signed in only) ----------
 const CONTACT_COLS = 'id, kind, status, name, company, phone, email, address, service, source, urgent, follow_up, details, created_at, updated_at';
-const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.follow_up, j.details, j.created_at, j.updated_at, c.name AS contact_name, c.phone AS contact_phone';
+const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.follow_up, j.details, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
 
 function contactFields(d, partial) {
   const out = {};
@@ -184,6 +188,9 @@ function jobFields(d, partial) {
   if (!partial || 'status' in d) out.status = JOB_STATUSES.includes(d.status) ? d.status : 'quote';
   if (!partial || 'amount' in d) { const n = parseFloat(String(d.amount ?? '').replace(/[$,\s]/g, '')); out.amount = Number.isFinite(n) ? Math.round(n * 100) / 100 : null; }
   set('scheduled_for', dateOrNull(d.scheduled_for));
+  set('start_time', /^([01]\d|2[0-3]):[0-5]\d$/.test(d.start_time) ? d.start_time : null);
+  if (!partial || 'hours' in d) { const h = parseFloat(String(d.hours ?? '')); out.hours = Number.isFinite(h) && h > 0 && h < 1000 ? Math.round(h * 100) / 100 : null; }
+  set('location', orNull(oneLine(d.location, 240)));
   set('follow_up', dateOrNull(d.follow_up));
   set('details', orNull(clip(d.details, 4000)));
   return out;
@@ -219,15 +226,27 @@ async function api(req, db, user, parts, url) {
 
   if (res === 'dashboard' && m === 'GET') {
     const today = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET();
+    await queueDayBefore(db, today).catch(() => {});
     const [fc, fj, nl, up, money, counts] = await db.batch([
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up IS NOT NULL AND follow_up <= ? AND NOT (kind = 'lead' AND status IN ('won','lost')) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today),
       db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.follow_up IS NOT NULL AND j.follow_up <= ? AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`),
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for >= ? AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for LIMIT 50`).bind(today),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for >= ? AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for, j.start_time LIMIT 50`).bind(today),
       db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?,1,7) THEN amount END),0) AS paid_month FROM jobs").bind(today),
       db.prepare("SELECT COUNT(CASE WHEN kind='lead' AND status NOT IN ('won','lost') THEN 1 END) AS open_leads, COUNT(CASE WHEN kind='customer' THEN 1 END) AS customers FROM contacts"),
     ]);
-    return json({ ok: true, today, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+    const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
+    return json({ ok: true, today, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
+  }
+
+  if (res === 'trades' && m === 'GET') {
+    const rows = await db.prepare("SELECT service FROM contacts WHERE service IS NOT NULL UNION SELECT service FROM jobs WHERE service IS NOT NULL").all();
+    return json({ ok: true, trades: rows.results.map((r) => r.service) });
+  }
+
+  if (res === 'clients' && m === 'GET') {
+    const rows = await db.prepare("SELECT id, name, company, address FROM contacts ORDER BY kind = 'customer' DESC, name COLLATE NOCASE LIMIT 2000").all();
+    return json({ ok: true, clients: rows.results });
   }
 
   if (res === 'contacts') {
@@ -237,6 +256,8 @@ async function api(req, db, user, parts, url) {
       const q = oneLine(url.searchParams.get('q'), 80);
       const where = [], args = [];
       if (kind) { where.push('kind = ?'); args.push(kind); }
+      const svc = oneLine(url.searchParams.get('service'), 60);
+      if (svc) { where.push('service = ?'); args.push(svc); }
       if (status) { where.push('status = ?'); args.push(status); }
       else if (kind === 'lead' && url.searchParams.get('status') !== 'all') where.push("status NOT IN ('won','lost')");
       if (q) {
@@ -261,7 +282,7 @@ async function api(req, db, user, parts, url) {
       if (!c) return json({ ok: false, error: 'Not found' }, 404);
       const [jobs, notes] = await db.batch([
         db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.contact_id = ? ORDER BY j.id DESC`).bind(id),
-        db.prepare('SELECT n.id, n.job_id, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? ORDER BY n.id DESC LIMIT 300').bind(id),
+        db.prepare('SELECT n.id, n.job_id, n.kind, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? ORDER BY n.id DESC LIMIT 300').bind(id),
       ]);
       return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results });
     }
@@ -304,7 +325,10 @@ async function api(req, db, user, parts, url) {
       if (JOB_STATUSES.includes(st)) { where = 'WHERE j.status = ?'; args = [st]; }
       else if (st === 'open') where = "WHERE j.status IN ('quote','scheduled','in_progress')";
       else if (st === 'owed') where = "WHERE j.status IN ('done','invoiced')";
-      const rows = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id ${where} ORDER BY CASE WHEN j.scheduled_for IS NULL THEN 1 ELSE 0 END, j.scheduled_for, j.id DESC LIMIT 500`).bind(...args).all();
+      else if (st === 'schedule') { const t = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET(); where = "WHERE j.scheduled_for >= ? AND j.status NOT IN ('lost','paid')"; args = [t]; }
+      const svc = oneLine(url.searchParams.get('service'), 60);
+      if (svc) { where = (where ? where + ' AND' : 'WHERE') + ' j.service = ?'; args.push(svc); }
+      const rows = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id ${where} ORDER BY CASE WHEN j.scheduled_for IS NULL THEN 1 ELSE 0 END, j.scheduled_for, j.start_time, j.id DESC LIMIT 500`).bind(...args).all();
       return json({ ok: true, jobs: rows.results });
     }
     if (!id && m === 'POST') {
@@ -314,6 +338,7 @@ async function api(req, db, user, parts, url) {
       if (!f.title) return json({ ok: false, error: 'Give the job a short title.' }, 400);
       f.contact_id = cid;
       const newId = await insert(db, 'jobs', f);
+      if (f.status === 'scheduled' && f.scheduled_for) await queueText(db, 'job_scheduled', cid, newId);
       return json({ ok: true, id: newId });
     }
     if (id && m === 'GET') {
@@ -322,10 +347,28 @@ async function api(req, db, user, parts, url) {
       const notes = await db.prepare('SELECT id, body, author, created_at FROM notes WHERE job_id = ? ORDER BY id DESC').bind(id).all();
       return json({ ok: true, job: j, notes: notes.results });
     }
+    if (id && sub === 'text' && m === 'POST') {
+      const jb = await db.prepare('SELECT contact_id FROM jobs WHERE id = ?').bind(id).first();
+      if (!jb) return json({ ok: false, error: 'Not found' }, 404);
+      const key = body.key === 'on_my_way' ? 'on_my_way' : null;
+      if (!key) return json({ ok: false, error: 'Bad request' }, 400);
+      await db.prepare("DELETE FROM text_queue WHERE automation_key = 'on_my_way' AND job_id = ? AND status = 'pending'").bind(id).run();
+      await db.prepare("UPDATE text_queue SET ext = ext || ':' || id WHERE automation_key = 'on_my_way' AND job_id = ?").bind(id).run();
+      const ok = await queueText(db, key, jb.contact_id, id);
+      if (!ok) return json({ ok: false, error: 'No mobile number on this client, or that text is switched off in Settings.' }, 400);
+      const t = await db.prepare("SELECT id, phone, body FROM text_queue WHERE automation_key = 'on_my_way' AND job_id = ? AND status = 'pending' ORDER BY id DESC LIMIT 1").bind(id).first();
+      return json({ ok: true, text: t });
+    }
     if (id && m === 'PUT') {
       const f = jobFields(body, true);
       if ('title' in f && !f.title) return json({ ok: false, error: 'Give the job a short title.' }, 400);
+      const before = await db.prepare('SELECT status, scheduled_for, start_time, contact_id FROM jobs WHERE id = ?').bind(id).first();
       await update(db, 'jobs', id, f);
+      if (before) {
+        const after = { ...before, ...f };
+        if (after.status === 'scheduled' && after.scheduled_for && (before.status !== 'scheduled' || before.scheduled_for !== after.scheduled_for || before.start_time !== after.start_time)) await queueText(db, 'job_scheduled', before.contact_id, id);
+        if (after.status === 'done' && before.status !== 'done') await queueText(db, 'job_done', before.contact_id, id);
+      }
       if (['scheduled', 'in_progress', 'done', 'invoiced', 'paid'].includes(f.status)) {
         await db.prepare("UPDATE contacts SET kind = 'customer', status = 'won', updated_at = datetime('now') WHERE id = (SELECT contact_id FROM jobs WHERE id = ?) AND kind = 'lead'").bind(id).run();
       }
@@ -333,6 +376,29 @@ async function api(req, db, user, parts, url) {
     }
     if (id && m === 'DELETE') {
       await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
+      return json({ ok: true });
+    }
+  }
+
+  if (res === 'texts' && id && m === 'POST') {
+    const st = body.status === 'sent' ? 'sent' : 'skipped';
+    const t = await db.prepare("SELECT contact_id, job_id, body FROM text_queue WHERE id = ? AND status = 'pending'").bind(id).first();
+    if (!t) return json({ ok: true });
+    await db.prepare("UPDATE text_queue SET status = ?, done_at = datetime('now') WHERE id = ?").bind(st, id).run();
+    if (st === 'sent') await db.prepare("INSERT INTO notes (contact_id, job_id, body, author, kind) VALUES (?, ?, ?, ?, 'text_out')").bind(t.contact_id, t.job_id, t.body, user.name || user.username).run();
+    return json({ ok: true });
+  }
+
+  if (res === 'automations') {
+    await ensureAutomations(db);
+    if (m === 'GET') {
+      const rows = await db.prepare('SELECT key, name, enabled, template FROM automations ORDER BY sort').all();
+      return json({ ok: true, automations: rows.results });
+    }
+    if (m === 'PUT' && idStr) {
+      const t = clip(body.template, 600);
+      if (!t) return json({ ok: false, error: 'The text cannot be empty.' }, 400);
+      await db.prepare('UPDATE automations SET enabled = ?, template = ? WHERE key = ?').bind(body.enabled ? 1 : 0, t, idStr).run();
       return json({ ok: true });
     }
   }

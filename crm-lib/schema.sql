@@ -25,6 +25,9 @@ CREATE TABLE IF NOT EXISTS jobs (
   status TEXT NOT NULL DEFAULT 'quote',
   amount REAL,
   scheduled_for TEXT,
+  start_time TEXT,
+  hours REAL,
+  location TEXT,
   follow_up TEXT,
   details TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -38,6 +41,9 @@ CREATE TABLE IF NOT EXISTS notes (
   job_id INTEGER,
   body TEXT NOT NULL,
   author TEXT,
+  kind TEXT,
+  ext_id TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS notes_contact ON notes(contact_id);
+CREATE UNIQUE INDEX IF NOT EXISTS notes_ext ON notes(ext_id);

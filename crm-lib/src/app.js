@@ -4,8 +4,47 @@
   var view = document.getElementById('view');
   var LEAD_ST = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost']];
   var JOB_ST = [['quote', 'Quote'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['done', 'Done'], ['invoiced', 'Invoiced'], ['paid', 'Paid'], ['lost', 'Lost']];
-  var SERVICES = ['Industrial', 'Mobile mechanic', 'Marine', 'Handyman / home', 'Cleaning', 'Junk removal', 'Other'];
-  var SOURCES = ['Phone call', 'Text', 'Email', 'Website form', 'Emergency form', 'Facebook', 'Google', 'Referral', 'Walk-up', 'Other'];
+  var TRADES = ['Industrial / Millwright', 'Mobile mechanic', 'Marine', 'Handyman / home', 'Welding', 'HVAC', 'Plumbing', 'Cleaning', 'Junk removal'];
+  var SOURCES = ['Phone call', 'Text', 'Email', 'Intro email', 'Website form', 'Emergency form', 'Facebook', 'Google', 'Referral', 'Walk-up', 'Other'];
+  var NOTE_KIND = { email_out: 'Email sent', email_in: 'Reply', bounce: 'Bounced', auto_reply: 'Auto-reply', text_out: 'Text sent' };
+  function smsLink(phone, body) { return 'sms:' + tel(phone) + '?&body=' + encodeURIComponent(body); }
+  function sendText(t, done) {
+    location.href = smsLink(t.phone, t.body);
+    api('texts/' + t.id, { method: 'POST', body: { status: 'sent' } }).then(function () { if (done) done(); }).catch(fail);
+  }
+  var tradeCache = null;
+  function trades() {
+    if (tradeCache) return Promise.resolve(tradeCache);
+    return api('trades').then(function (d) {
+      tradeCache = TRADES.slice(); d.trades.forEach(function (t) { if (t && tradeCache.indexOf(t) < 0) tradeCache.push(t); });
+      return tradeCache;
+    }).catch(function () { return TRADES; });
+  }
+  function tradeField(cur) {
+    return '<label>Trade / division<input name="service" list="tradelist" maxlength="60" placeholder="Pick or type a new one" value="' + esc(cur) + '"></label>' +
+      '<datalist id="tradelist">' + (tradeCache || TRADES).map(function (t) { return '<option value="' + esc(t) + '">'; }).join('') + '</datalist>';
+  }
+  function tradeFilter(cur, base) {
+    return '<select class="tradefilter" data-base="' + esc(base) + '"><option value="">All trades</option>' + (tradeCache || TRADES).map(function (t) {
+      return '<option value="' + esc(t) + '"' + (t === cur ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select>';
+  }
+  function hookTradeFilter() {
+    var sel = view.querySelector('.tradefilter'); if (!sel) return;
+    sel.addEventListener('change', function () { location.hash = sel.getAttribute('data-base') + (sel.value ? '?trade=' + encodeURIComponent(sel.value) : ''); });
+  }
+  function time12(t) {
+    if (!t) return '';
+    var h = +t.slice(0, 2), m = t.slice(3, 5);
+    return (h % 12 || 12) + ':' + m + (h < 12 ? ' AM' : ' PM');
+  }
+  function mapsQ(loc) { return 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(loc); }
+  function mapsDir(loc) { return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(loc); }
+  function mapsRoute(locs) {
+    var dest = locs[locs.length - 1], mid = locs.slice(0, -1).slice(0, 9);
+    return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(dest) + (mid.length ? '&waypoints=' + encodeURIComponent(mid.join('|')) : '');
+  }
+  function gmailSearch(c) { return 'https://mail.google.com/mail/u/0/#search/' + encodeURIComponent(c.email ? '"' + c.email + '"' : '"' + c.name + '"'); }
+  function jobLoc(j) { return j.location || j.contact_address || ''; }
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function label(list, v) { for (var i = 0; i < list.length; i++) if (list[i][0] === v) return list[i][1]; return v || ''; }
@@ -65,9 +104,10 @@
       '<div class="row-side">' + (c.kind === 'lead' ? '<span class="pill st-' + esc(c.status) + '">' + esc(label(LEAD_ST, c.status)) + '</span>' : '<span class="pill cust">Customer</span>') + followTag(c.follow_up) + '</div></a>';
   }
   function jobRow(j) {
+    var when = j.scheduled_for ? nice(j.scheduled_for) + (j.start_time ? ' at ' + time12(j.start_time) : '') + (j.hours ? ' · ' + j.hours + ' hr' : '') : '';
     return '<a class="row" href="#/job/' + j.id + '">' +
       '<div class="row-main"><b>' + esc(j.title) + '</b><span class="sub">' + esc([j.contact_name, j.service].filter(Boolean).join(' · ')) + '</span>' +
-      (j.scheduled_for ? '<span class="sub">Scheduled ' + esc(nice(j.scheduled_for)) + '</span>' : '') + '</div>' +
+      (when ? '<span class="sub">' + esc(when) + '</span>' : '') + (jobLoc(j) ? '<span class="sub clip">' + esc(jobLoc(j)) + '</span>' : '') + '</div>' +
       '<div class="row-side"><span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span>' + (j.amount != null ? '<span class="amt">' + money(j.amount) + '</span>' : '') + followTag(j.follow_up) + '</div></a>';
   }
   function section(title, inner, empty) { return '<section class="card"><h2>' + title + '</h2>' + (inner || '<p class="muted">' + empty + '</p>') + '</section>'; }
@@ -83,26 +123,33 @@
         '<a class="stat" href="#/jobs/quote"><b>' + money(d.money.quoted) + '</b><span>' + d.money.quotes + ' open quotes</span></a>' +
         '<a class="stat" href="#/jobs/owed"><b>' + money(d.money.owed) + '</b><span>Owed on ' + d.money.owed_jobs + ' jobs</span></a>' +
         '<a class="stat" href="#/jobs/paid"><b>' + money(d.money.paid_month) + '</b><span>Paid this month</span></a></div>' +
+        (d.texts.length ? '<section class="card"><h2>Texts ready to send</h2>' + d.texts.map(function (t, i) {
+          return '<div class="textq"><div class="note-h"><span><b class="nk">' + esc(t.automation || 'Text') + '</b> to ' + esc(t.contact_name) + '</span></div><p>' + esc(t.body) + '</p><div class="acts"><button class="btn solid sm" data-send="' + i + '">Send from my phone</button><button class="btn sm" data-skip="' + t.id + '">Skip</button></div></div>';
+        }).join('') + '<p class="muted small">Send opens your messages app with the text filled in. You tap send.</p></section>' : '') +
         section('Follow up today', follow, 'Nothing due. You are caught up.') +
         section('New leads', d.new_leads.map(contactRow).join(''), 'No new leads right now. Requests from the website land here.') +
         section('Coming up', d.upcoming.map(jobRow).join(''), 'No jobs on the schedule yet.');
+      [].forEach.call(view.querySelectorAll('[data-send]'), function (b) { b.addEventListener('click', function () { sendText(d.texts[+b.getAttribute('data-send')], function () { setTimeout(home, 800); }); }); });
+      [].forEach.call(view.querySelectorAll('[data-skip]'), function (b) { b.addEventListener('click', function () { api('texts/' + b.getAttribute('data-skip'), { method: 'POST', body: { status: 'skipped' } }).then(home).catch(fail); }); });
     });
   }
 
-  function contacts(kind, status, q) {
+  function contacts(kind, status, q, trade) {
     setTab(kind === 'customer' ? 'customers' : 'leads');
-    var qs = 'contacts?kind=' + kind + (status ? '&status=' + status : '') + (q ? '&q=' + encodeURIComponent(q) : '');
-    return api(qs).then(function (d) {
+    var qs = 'contacts?kind=' + kind + (status ? '&status=' + status : '') + (q ? '&q=' + encodeURIComponent(q) : '') + (trade ? '&service=' + encodeURIComponent(trade) : '');
+    return Promise.all([api(qs), trades()]).then(function (r) { var d = r[0];
       var chips = kind === 'lead' ? '<div class="chips">' + [['', 'Open'], ['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost'], ['all', 'All']].map(function (s) {
         return '<a class="chip' + ((status || '') === s[0] ? ' on' : '') + '" href="#/leads' + (s[0] ? '/' + s[0] : '') + '">' + s[1] + '</a>';
       }).join('') + '</div>' : '';
       view.innerHTML = '<div class="bar"><h1>' + (kind === 'lead' ? 'Leads' : 'Customers') + '</h1><a class="btn solid sm" href="#/new/' + kind + '">+ New ' + (kind === 'lead' ? 'lead' : 'customer') + '</a></div>' +
-        '<form class="search"><input type="search" name="q" placeholder="Search name, phone, email, address" value="' + esc(q || '') + '"></form>' + chips +
+        '<form class="search"><input type="search" name="q" placeholder="Search name, phone, email, address" value="' + esc(q || '') + '">' + tradeFilter(trade, kind === 'lead' ? '#/leads' + (status ? '/' + status : '') : '#/customers') + '</form>' + chips +
+        '<p class="muted pad small">' + d.contacts.length + (d.contacts.length === 500 ? '+' : '') + ' shown</p>' +
         '<section class="card list">' + (d.contacts.map(contactRow).join('') || '<p class="muted">Nobody here yet.</p>') + '</section>';
       view.querySelector('.search').addEventListener('submit', function (e) {
         e.preventDefault(); var v = e.target.q.value.trim();
-        contacts(kind, status, v).catch(fail);
+        contacts(kind, status, v, trade).catch(fail);
       });
+      hookTradeFilter();
     });
   }
 
@@ -114,7 +161,7 @@
       '<div class="two"><label>Phone<input name="phone" type="tel" inputmode="tel" maxlength="40" value="' + esc(c.phone) + '"></label>' +
       '<label>Email<input name="email" type="email" maxlength="160" value="' + esc(c.email) + '"></label></div>' +
       '<label>Address or location<input name="address" maxlength="240" value="' + esc(c.address) + '"></label>' +
-      '<div class="two"><label>Service<select name="service">' + opts(SERVICES, c.service, 'Pick one') + '</select></label>' +
+      '<div class="two">' + tradeField(c.service) +
       '<label>Came from<select name="source">' + opts(SOURCES.indexOf(c.source) < 0 && c.source ? SOURCES.concat([c.source]) : SOURCES, c.source, 'Pick one') + '</select></label></div>' +
       '<div class="two"><label>Type<select name="kind">' + opts([['lead', 'Lead'], ['customer', 'Customer']], c.kind) + '</select></label>' +
       '<label>Lead status<select name="status">' + opts(LEAD_ST, c.status) + '</select></label></div>' +
@@ -127,6 +174,7 @@
 
   function newContact(kind) {
     setTab(kind === 'customer' ? 'customers' : 'leads');
+    return trades().then(function () {
     view.innerHTML = '<div class="bar"><h1>New ' + (kind === 'customer' ? 'customer' : 'lead') + '</h1></div>' + contactForm(null, kind);
     var f = document.getElementById('cform');
     f.querySelector('[name=follow_up]').value = today();
@@ -134,19 +182,18 @@
       e.preventDefault();
       api('contacts', { method: 'POST', body: formData(f) }).then(function (j) { toast('Saved'); location.hash = '#/contact/' + j.id; }).catch(fail);
     });
-    return Promise.resolve();
+    });
   }
 
   function newMenu() {
     setTab('');
     view.innerHTML = '<div class="bar"><h1>Add</h1></div><section class="card menu">' +
-      '<a class="btn solid wide" href="#/new/lead">New lead</a><a class="btn wide" href="#/new/customer">New customer</a>' +
-      '<p class="muted">To add a job or quote, open the customer or lead first, then tap New job or quote.</p></section>';
+      '<a class="btn solid wide" href="#/new/lead">New lead</a><a class="btn wide" href="#/new/customer">New customer</a><a class="btn wide" href="#/newjob">New job or quote</a></section>';
     return Promise.resolve();
   }
 
   function contact(id, editing) {
-    return api('contacts/' + id).then(function (d) {
+    return Promise.all([api('contacts/' + id), trades()]).then(function (r) { var d = r[0];
       var c = d.contact;
       setTab(c.kind === 'customer' ? 'customers' : 'leads');
       if (editing) {
@@ -166,6 +213,7 @@
       var acts = '';
       if (c.phone) acts += '<a class="btn solid" href="tel:' + esc(tel(c.phone)) + '">Call</a><a class="btn" href="sms:' + esc(tel(c.phone)) + '">Text</a>';
       if (c.email) acts += '<a class="btn" href="mailto:' + esc(c.email) + '">Email</a>';
+      acts += '<a class="btn" target="_blank" rel="noopener" href="' + esc(gmailSearch(c)) + '">Past emails</a>';
       if (c.address) acts += '<a class="btn" target="_blank" rel="noopener" href="https://maps.google.com/?q=' + encodeURIComponent(c.address) + '">Map</a>';
       var statusChips = c.kind === 'lead' ? '<div class="chips st">' + LEAD_ST.map(function (s) {
         return '<button class="chip' + (c.status === s[0] ? ' on' : '') + '" data-st="' + s[0] + '">' + s[1] + '</button>';
@@ -187,7 +235,7 @@
         (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs yet.</p>') + '</section>' +
         '<section class="card"><h2>Notes</h2><form id="nform" class="note-form"><textarea name="body" rows="3" maxlength="4000" placeholder="Add a note: what was said, what was promised..." required></textarea><button class="btn solid" type="submit">Add note</button></form>' +
         '<div class="notes">' + (d.notes.map(function (n) {
-          return '<div class="note"><div class="note-h"><span>' + esc(when(n.created_at)) + (n.author ? ' · ' + esc(n.author) : '') + (n.job_title ? ' · ' + esc(n.job_title) : '') + '</span><button class="x" data-del="' + n.id + '" aria-label="Delete note">×</button></div><p>' + esc(n.body) + '</p></div>';
+          return '<div class="note' + (n.kind ? ' nk-' + esc(n.kind) : '') + '"><div class="note-h"><span>' + (n.kind && NOTE_KIND[n.kind] ? '<b class="nk">' + esc(NOTE_KIND[n.kind]) + '</b> ' : '') + esc(when(n.created_at)) + (n.author ? ' · ' + esc(n.author) : '') + (n.job_title ? ' · ' + esc(n.job_title) : '') + '</span><button class="x" data-del="' + n.id + '" aria-label="Delete note">×</button></div><p>' + esc(n.body) + '</p></div>';
         }).join('') || '<p class="muted">No notes yet.</p>') + '</div></section>' +
         '<p class="muted small pad">Added ' + esc(when(c.created_at)) + '</p>';
 
@@ -199,7 +247,7 @@
       var nf = document.getElementById('nform');
       nf.addEventListener('submit', function (e) {
         e.preventDefault();
-        api('contacts/' + c.id + '/notes', { method: 'POST', body: { body: nf.body.value } }).then(function () { toast('Note added'); return contact(c.id); }).catch(fail);
+        api('contacts/' + c.id + '/notes', { method: 'POST', body: { body: nf.elements.namedItem('body').value } }).then(function () { toast('Note added'); return contact(c.id); }).catch(fail);
       });
       [].forEach.call(view.querySelectorAll('[data-del]'), function (b) {
         b.addEventListener('click', function () { if (!confirm('Delete this note?')) return; api('notes/' + b.getAttribute('data-del'), { method: 'DELETE' }).then(function () { return contact(c.id); }).catch(fail); });
@@ -207,33 +255,42 @@
     });
   }
 
-  function jobForm(j) {
+  function jobForm(j, clients) {
     return '<form class="card form" id="jform">' +
-      '<label>Job title<input name="title" required maxlength="160" placeholder="Replace starter on F-150" value="' + esc(j.title) + '"></label>' +
-      '<div class="two"><label>Status<select name="status">' + opts(JOB_ST, j.status || 'quote') + '</select></label>' +
-      '<label>Amount ($)<input name="amount" inputmode="decimal" maxlength="14" value="' + esc(j.amount == null ? '' : j.amount) + '"></label></div>' +
-      '<div class="two"><label>Service<select name="service">' + opts(SERVICES, j.service, 'Pick one') + '</select></label>' +
-      '<label>Scheduled for<input name="scheduled_for" type="date" value="' + esc(j.scheduled_for) + '"></label></div>' +
-      '<label>Follow up on<input name="follow_up" type="date" value="' + esc(j.follow_up) + '"></label>' +
-      '<label>Details (parts, scope, what was agreed)<textarea name="details" rows="4" maxlength="4000">' + esc(j.details) + '</textarea></label>' +
+      (clients ? '<label>Client<select name="contact_id" required>' + opts(clients.map(function (c) { return [String(c.id), c.name + (c.company && c.company !== c.name ? ' (' + c.company + ')' : '')]; }), String(j.contact_id || ''), 'Pick the client') + '</select></label><p class="muted small">Not in the list? <a href="#/new/customer">Add them first</a>.</p>' : '') +
+      '<label>Work (short title)<input name="title" required maxlength="160" placeholder="Replace starter on F-150" value="' + esc(j.title) + '"></label>' +
+      '<div class="two"><label>Price ($)<input name="amount" inputmode="decimal" maxlength="14" value="' + esc(j.amount == null ? '' : j.amount) + '"></label>' +
+      '<label>Status<select name="status">' + opts(JOB_ST, j.status || 'quote') + '</select></label></div>' +
+      tradeField(j.service) +
+      '<div class="two"><label>Date<input name="scheduled_for" type="date" value="' + esc(j.scheduled_for) + '"></label>' +
+      '<label>Start time<input name="start_time" type="time" value="' + esc(j.start_time) + '"></label></div>' +
+      '<div class="two"><label>Hours<input name="hours" inputmode="decimal" maxlength="6" placeholder="e.g. 3" value="' + esc(j.hours == null ? '' : j.hours) + '"></label>' +
+      '<label>Follow up on<input name="follow_up" type="date" value="' + esc(j.follow_up) + '"></label></div>' +
+      '<label>Service location<input name="location" maxlength="240" placeholder="' + esc(j.contact_address || 'Address, marina, plant...') + '" value="' + esc(j.location) + '"></label>' +
+      '<p class="muted small">Leave it empty to use the client\'s address.</p>' +
+      '<label>Work details (parts, scope, what was agreed)<textarea name="details" rows="4" maxlength="4000">' + esc(j.details) + '</textarea></label>' +
       '<button class="btn solid wide" type="submit">' + (j.id ? 'Save changes' : 'Save job') + '</button></form>';
   }
 
   function newJob(cid) {
-    return api('contacts/' + cid).then(function (d) {
-      setTab('jobs');
-      view.innerHTML = '<div class="bar"><h1>New job for ' + esc(d.contact.name) + '</h1><a class="btn sm" href="#/contact/' + cid + '">Cancel</a></div>' + jobForm({ service: d.contact.service });
+    setTab('jobs');
+    var load = cid ? api('contacts/' + cid).then(function (d) { return { c: d.contact }; }) : api('clients').then(function (d) { return { clients: d.clients }; });
+    return Promise.all([load, trades()]).then(function (r) {
+      var x = r[0];
+      if (x.clients && !x.clients.length) { view.innerHTML = '<section class="card"><p>Add a customer or lead first, then add their job.</p><a class="btn solid" href="#/new/customer">New customer</a></section>'; return; }
+      view.innerHTML = '<div class="bar"><h1>New job' + (x.c ? ' for ' + esc(x.c.name) : '') + '</h1><a class="btn sm" href="' + (x.c ? '#/contact/' + cid : '#/jobs') + '">Cancel</a></div>' +
+        jobForm(x.c ? { service: x.c.service, contact_address: x.c.address } : {}, x.clients);
       var f = document.getElementById('jform');
       f.addEventListener('submit', function (e) {
-        e.preventDefault(); var b = formData(f); b.contact_id = cid;
+        e.preventDefault(); var b = formData(f); if (cid) b.contact_id = cid;
         api('jobs', { method: 'POST', body: b }).then(function (j) { toast('Job saved'); location.hash = '#/job/' + j.id; }).catch(fail);
       });
     });
   }
 
   function job(id, editing) {
-    return api('jobs/' + id).then(function (d) {
-      var j = d.job; setTab('jobs');
+    return Promise.all([api('jobs/' + id), trades()]).then(function (r) {
+      var d = r[0], j = d.job; setTab('jobs');
       if (editing) {
         view.innerHTML = '<div class="bar"><h1>Edit job</h1><a class="btn sm" href="#/job/' + j.id + '">Cancel</a></div>' + jobForm(j) +
           '<section class="card"><button class="btn danger wide" id="del">Delete this job</button></section>';
@@ -243,50 +300,78 @@
           api('jobs/' + j.id, { method: 'PUT', body: formData(f) }).then(function () { toast('Saved'); location.hash = '#/job/' + j.id; }).catch(fail);
         });
         document.getElementById('del').addEventListener('click', function () {
-          if (!confirm('Delete this job? Its notes stay on the customer.')) return;
+          if (!confirm('Delete this job? Its notes stay on the client.')) return;
           api('jobs/' + j.id, { method: 'DELETE' }).then(function () { toast('Deleted'); location.hash = '#/contact/' + j.contact_id; }).catch(fail);
         });
         return;
       }
+      var loc = jobLoc(j);
+      var whenTxt = j.scheduled_for ? nice(j.scheduled_for) + (j.start_time ? ', ' + time12(j.start_time) : '') : 'Not scheduled yet';
       view.innerHTML = '<div class="bar"><h1>' + esc(j.title) + '</h1><a class="btn sm" href="#/job/' + j.id + '/edit">Edit</a></div>' +
-        '<section class="card"><p><a href="#/contact/' + j.contact_id + '"><b>' + esc(j.contact_name) + '</b></a>' + (j.contact_phone ? ' · <a href="tel:' + esc(tel(j.contact_phone)) + '">' + esc(j.contact_phone) + '</a>' : '') + '</p>' +
-        '<p class="kv"><span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span>' + (j.service ? ' <span class="pill">' + esc(j.service) + '</span>' : '') + (j.amount != null ? ' <span class="amt big">' + money(j.amount) + '</span>' : '') + '</p>' +
-        (j.scheduled_for ? '<p>Scheduled: <b>' + esc(nice(j.scheduled_for)) + '</b></p>' : '') + (j.follow_up ? '<p>' + followTag(j.follow_up) + '</p>' : '') +
-        (j.details ? '<p class="details">' + esc(j.details) + '</p>' : '') +
+        '<section class="card"><div class="facts">' +
+        '<div><span>Client</span><a href="#/contact/' + j.contact_id + '"><b>' + esc(j.contact_name) + '</b></a>' + (j.contact_company && j.contact_company !== j.contact_name ? '<small>' + esc(j.contact_company) + '</small>' : '') + '</div>' +
+        '<div><span>Price</span><b>' + (j.amount != null ? money(j.amount) : 'Not set') + '</b></div>' +
+        '<div><span>Time</span><b>' + esc(whenTxt) + '</b>' + (j.hours ? '<small>' + esc(j.hours) + ' hours</small>' : '') + '</div>' +
+        '<div><span>Trade</span><b>' + esc(j.service || 'Not set') + '</b></div></div>' +
+        '<p class="kv"><span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span></p>' +
+        (j.follow_up ? '<p>' + followTag(j.follow_up) + '</p>' : '') +
+        '<h2>Work</h2>' + (j.details ? '<p class="details">' + esc(j.details) + '</p>' : '<p class="muted">No work details yet. Tap Edit to add them.</p>') +
+        '<div class="acts">' + (j.contact_phone ? '<a class="btn solid" href="tel:' + esc(tel(j.contact_phone)) + '">Call</a><a class="btn" href="sms:' + esc(tel(j.contact_phone)) + '">Text</a>' : '') +
+        (loc ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(mapsDir(loc)) + '">Directions</a>' : '') + (j.contact_phone ? '<button class="btn" id="omw">On my way text</button>' : '') + '</div>' +
         '<h2>Move it along</h2><div class="chips st">' + JOB_ST.map(function (s) { return '<button class="chip' + (j.status === s[0] ? ' on' : '') + '" data-js="' + s[0] + '">' + s[1] + '</button>'; }).join('') + '</div></section>' +
+        '<section class="card"><h2>Service location</h2>' + (loc ? '<p>' + esc(loc) + (j.location ? '' : ' <span class="muted small">(client address)</span>') + '</p>' +
+          '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Map" src="https://www.google.com/maps?q=' + encodeURIComponent(loc) + '&output=embed"></iframe>' +
+          '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(mapsQ(loc)) + '">Open in Google Maps</a>'
+          : '<p class="muted">No location yet. Tap Edit to add one.</p>') + '</section>' +
         '<section class="card"><h2>Job notes</h2><form id="nform" class="note-form"><textarea name="body" rows="3" maxlength="4000" required placeholder="Parts ordered, time on site, what is left..."></textarea><button class="btn solid" type="submit">Add note</button></form>' +
         '<div class="notes">' + (d.notes.map(function (n) { return '<div class="note"><div class="note-h"><span>' + esc(when(n.created_at)) + (n.author ? ' · ' + esc(n.author) : '') + '</span></div><p>' + esc(n.body) + '</p></div>'; }).join('') || '<p class="muted">No notes yet.</p>') + '</div></section>';
       [].forEach.call(view.querySelectorAll('[data-js]'), function (b) {
         b.addEventListener('click', function () { api('jobs/' + j.id, { method: 'PUT', body: { status: b.getAttribute('data-js') } }).then(function () { toast('Updated'); return job(j.id); }).catch(fail); });
       });
+      var omw = document.getElementById('omw');
+      if (omw) omw.addEventListener('click', function () { api('jobs/' + j.id + '/text', { method: 'POST', body: { key: 'on_my_way' } }).then(function (r) { sendText(r.text); }).catch(fail); });
       var nf = document.getElementById('nform');
       nf.addEventListener('submit', function (e) {
         e.preventDefault();
-        api('contacts/' + j.contact_id + '/notes', { method: 'POST', body: { body: nf.body.value, job_id: j.id } }).then(function () { toast('Note added'); return job(j.id); }).catch(fail);
+        api('contacts/' + j.contact_id + '/notes', { method: 'POST', body: { body: nf.elements.namedItem('body').value, job_id: j.id } }).then(function () { toast('Note added'); return job(j.id); }).catch(fail);
       });
     });
   }
 
-  function jobs(status) {
+  function jobs(status, trade) {
     setTab('jobs');
-    status = status || 'open';
-    return api('jobs?status=' + status).then(function (d) {
+    status = status || 'schedule';
+    return Promise.all([api('jobs?status=' + status + '&today=' + today() + (trade ? '&service=' + encodeURIComponent(trade) : '')), trades()]).then(function (r) {
+      var d = r[0];
       var total = d.jobs.reduce(function (s, j) { return s + (Number(j.amount) || 0); }, 0);
-      view.innerHTML = '<div class="bar"><h1>Jobs and quotes</h1></div><div class="chips">' +
-        [['open', 'Open'], ['quote', 'Quotes'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['owed', 'Owed'], ['paid', 'Paid'], ['lost', 'Lost'], ['all', 'All']].map(function (s) {
-          return '<a class="chip' + (status === s[0] ? ' on' : '') + '" href="#/jobs/' + s[0] + '">' + s[1] + '</a>';
-        }).join('') + '</div>' +
-        (d.jobs.length ? '<p class="muted pad">' + d.jobs.length + ' jobs · ' + money(total) + '</p>' : '') +
-        '<section class="card list">' + (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs here. Open a lead or customer and tap New job or quote.</p>') + '</section>';
+      var body;
+      if (status === 'schedule') {
+        var days = {}, order = [];
+        d.jobs.forEach(function (j) { if (!days[j.scheduled_for]) { days[j.scheduled_for] = []; order.push(j.scheduled_for); } days[j.scheduled_for].push(j); });
+        body = order.map(function (day) {
+          var locs = days[day].map(jobLoc).filter(Boolean);
+          return '<section class="card"><div class="bar"><h2>' + esc(nice(day)) + '</h2>' + (locs.length ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(mapsRoute(locs)) + '">' + (locs.length > 1 ? 'Route for the day' : 'Directions') + '</a>' : '') + '</div>' + days[day].map(jobRow).join('') + '</section>';
+        }).join('') || '<section class="card"><p class="muted">Nothing on the schedule. Give a job a date and it shows up here.</p></section>';
+      } else {
+        body = '<section class="card list">' + (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs here.</p>') + '</section>';
+      }
+      view.innerHTML = '<div class="bar"><h1>Jobs</h1><a class="btn solid sm" href="#/newjob">+ New job</a></div><div class="chips">' +
+        [['schedule', 'Schedule'], ['open', 'Open'], ['quote', 'Quotes'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['owed', 'Owed'], ['paid', 'Paid'], ['lost', 'Lost'], ['all', 'All']].map(function (s) {
+          return '<a class="chip' + (status === s[0] ? ' on' : '') + '" href="#/jobs/' + s[0] + (trade ? '?trade=' + encodeURIComponent(trade) : '') + '">' + s[1] + '</a>';
+        }).join('') + '</div><div class="search">' + tradeFilter(trade, '#/jobs/' + status) + '</div>' +
+        (d.jobs.length ? '<p class="muted pad">' + d.jobs.length + ' jobs · ' + money(total) + '</p>' : '') + body;
+      hookTradeFilter();
     });
   }
 
   function settings() {
     setTab('settings');
-    return Promise.all([api('me'), api('users')]).then(function (r) {
-      var me = r[0].user, us = r[1];
+    return Promise.all([api('me'), api('users'), api('automations')]).then(function (r) {
+      var me = r[0].user, us = r[1], au = r[2].automations;
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + ')</p><button class="btn wide" id="out">Sign out</button></section>' +
+        '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
+          au.map(function (a) { return '<form class="auto form" data-key="' + esc(a.key) + '"><label class="check"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label><textarea name="template" rows="3" maxlength="600">' + esc(a.template) + '</textarea><button class="btn sm" type="submit">Save</button></form>'; }).join('') + '</section>' +
         '<section class="card"><h2>Download your contacts</h2><p class="muted">A spreadsheet file of every lead and customer.</p><a class="btn wide" href="/crm/api/export">Download CSV</a></section>' +
         '<section class="card"><h2>Change password</h2><form id="pw" class="form"><label>Current password<input type="password" name="current" required autocomplete="current-password"></label><label>New password (10 characters or more)<input type="password" name="password" minlength="10" required autocomplete="new-password"></label><button class="btn solid wide" type="submit">Change password</button></form></section>' +
         '<section class="card"><h2>People who can sign in</h2>' + us.users.map(function (u) {
@@ -294,6 +379,9 @@
         }).join('') +
         '<form id="adduser" class="form"><h3>Add a person</h3><label>Name<input name="name" required maxlength="60"></label><label>Username<input name="username" required maxlength="40" autocapitalize="none" autocomplete="off"></label><label>Password for them (10 characters or more)<input name="password" type="password" minlength="10" required autocomplete="new-password"></label><button class="btn wide" type="submit">Add person</button></form></section>';
       document.getElementById('out').addEventListener('click', function () { api('logout', { method: 'POST' }).then(function () { location.replace('/crm/login'); }).catch(fail); });
+      [].forEach.call(view.querySelectorAll('form.auto'), function (f) {
+        f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
+      });
       var pw = document.getElementById('pw');
       pw.addEventListener('submit', function (e) { e.preventDefault(); api('password', { method: 'POST', body: formData(pw) }).then(function () { toast('Password changed'); pw.reset(); }).catch(fail); });
       var au = document.getElementById('adduser');
@@ -306,23 +394,31 @@
 
   // ---------- router ----------
   function route() {
-    var h = (location.hash || '#/').slice(2).split('/');
+    var raw = (location.hash || '#/').slice(2), qi = raw.indexOf('?'), trade = '';
+    if (qi >= 0) { var m = /(?:^|&)trade=([^&]*)/.exec(raw.slice(qi + 1)); trade = m ? decodeURIComponent(m[1]) : ''; raw = raw.slice(0, qi); }
+    var h = raw.split('/');
     var p;
     window.scrollTo(0, 0);
     switch (h[0]) {
       case '': p = home(); break;
-      case 'leads': p = contacts('lead', h[1] || ''); break;
-      case 'customers': p = contacts('customer', ''); break;
+      case 'leads': p = contacts('lead', h[1] || '', '', trade); break;
+      case 'customers': p = contacts('customer', '', '', trade); break;
       case 'contact': p = contact(h[1], h[2] === 'edit'); break;
       case 'new': p = h[1] ? newContact(h[1] === 'customer' ? 'customer' : 'lead') : newMenu(); break;
       case 'newjob': p = newJob(h[1]); break;
       case 'job': p = job(h[1], h[2] === 'edit'); break;
-      case 'jobs': p = jobs(h[1]); break;
+      case 'jobs': p = jobs(h[1], trade); break;
       case 'settings': p = settings(); break;
       default: p = home();
     }
     Promise.resolve(p).catch(function (e) { if (e && e.message === 'signed out') return; view.innerHTML = '<section class="card"><p>' + esc(e && e.message ? e.message : 'Something went wrong.') + '</p><a class="btn" href="#/">Back to home</a></section>'; });
   }
+  var side = document.getElementById('side'), scrim = document.getElementById('scrim'), mb = document.getElementById('menubtn');
+  function menu(open) { document.body.classList.toggle('menu-open', open); mb.setAttribute('aria-expanded', open ? 'true' : 'false'); }
+  mb.addEventListener('click', function () { menu(!document.body.classList.contains('menu-open')); });
+  scrim.addEventListener('click', function () { menu(false); });
+  side.addEventListener('click', function (e) { if (e.target.closest('a')) menu(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') menu(false); });
   window.addEventListener('hashchange', route);
   route();
 })();
