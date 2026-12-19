@@ -1,6 +1,6 @@
 // J&J Coastal Complete: job request forms (industrial, auto & marine mechanic, handyman)
 (function(){
-  var EMAIL='info@jjcoastalcomplete.pro', PHONE='+17272835676';
+  var EMAIL='info@jjcoastalcomplete.pro', PHONE='+17276274122';
   var NAMES={industrial:'Industrial job',mechanic:'Mobile mechanic job',handyman:'Handyman job'};
   function shrink(file){
     return new Promise(function(res){
@@ -36,7 +36,7 @@
     function show(ok,msg,d){
       out.hidden=false; out.className='eresult '+(ok?'ok':'bad');
       var t=summary(d);
-      out.innerHTML='<p><b></b></p>'+(ok?'':'<p><a class="btn solid sm mailx">Email it</a> <a class="btn sm smsx">Text it</a> <a class="btn sm" href="tel:'+PHONE+'">Call 727-283-5676</a></p>');
+      out.innerHTML='<p><b></b></p>'+(ok?'':'<p><a class="btn solid sm mailx">Email it</a> <a class="btn sm smsx">Text it</a> <a class="btn sm" href="tel:'+PHONE+'">Call 727-627-4122</a></p>');
       out.querySelector('b').textContent=msg;
       if(!ok){
         out.querySelector('.mailx').setAttribute('href','mailto:'+EMAIL+'?subject='+encodeURIComponent(NAMES[svc]+' request')+'&body='+encodeURIComponent(t+'\n\n(Attach your photos to this email.)'));
@@ -55,7 +55,7 @@
         d.service=svc; d.page=location.pathname; d.photos=ph.filter(Boolean);
         return fetch('/api/request',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)});
       }).then(function(r){
-        if(r.ok){ show(true,'Sent. We have your request and will get back to you soon. For a breakdown happening now, call 727-283-5676.',d); f.reset(); }
+        if(r.ok){ show(true,'Sent. We have your request and will get back to you soon. For a breakdown happening now, call 727-627-4122.',d); f.reset(); }
         else { show(false,"The form couldn't send right now. Tap Email it or Text it to send the same details, or call us.",d); }
       }).catch(function(){ show(false,"The form couldn't send right now. Tap Email it or Text it to send the same details, or call us.",d); })
       .then(function(){ btn.disabled=false; btn.textContent='Send request'; });
