@@ -1140,3 +1140,24 @@ section.alt + section.alt + section.alt + section.alt { background: var(--slate-
 }
 @keyframes menuIn { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { header.site details.menu[open] nav.mainnav { animation: none; } }
+
+/* ===== Header, shorter with bigger words (Dec 19) ===== */
+header.site details.menu { padding: 0; gap: 0; }
+header.site .wordmark { flex-direction: row; align-items: center; gap: 10px; line-height: 1; }
+header.site .wordmark small { margin-top: 0; line-height: 1.15; max-width: 7.5em; }
+@media (max-width: 999px) {
+  header.site .wordmark { font-size: 28px; }
+  header.site .wordmark small { font-size: 12.5px; letter-spacing: 0.14em; }
+  header.site details.menu > summary { min-height: 42px; font-size: 16px; }
+}
+@media (min-width: 1000px) {
+  header.site.wide { padding-bottom: 48px; }
+  header.site.wide .bar { min-height: 58px; padding-top: 6px; padding-bottom: 6px; }
+  header.site.wide .wordmark { font-size: 32px; }
+  header.site.wide .wordmark small { font-size: 13.5px; letter-spacing: 0.16em; }
+  header.site.wide details.menu nav.mainnav { height: 48px; gap: 0 clamp(22px, 2.6vw, 40px); }
+  header.site.wide nav.mainnav a.l { font-size: 18px; font-weight: 600; }
+  header.site.wide .mreach { height: 58px; bottom: 48px; gap: 10px; }
+  header.site.wide .mreach .btn { min-height: 40px; padding: 0 20px; font-size: 16px; }
+  [id] { scroll-margin-top: 124px; }
+}
