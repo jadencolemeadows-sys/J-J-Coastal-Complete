@@ -107,3 +107,6 @@ CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, d
 CREATE TABLE IF NOT EXISTS user_locations (user_id INTEGER PRIMARY KEY, lat REAL NOT NULL, lng REAL NOT NULL, acc REAL, job_id INTEGER, at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE TABLE IF NOT EXISTS scans (id INTEGER PRIMARY KEY, state TEXT, county TEXT, fips TEXT, what TEXT, goal TEXT, found INTEGER NOT NULL DEFAULT 0, added INTEGER NOT NULL DEFAULT 0, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 -- ALTER TABLE users ADD COLUMN loc_consent_at TEXT;
+CREATE TABLE IF NOT EXISTS job_photos (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL, mime TEXT NOT NULL DEFAULT 'image/jpeg', data TEXT NOT NULL, caption TEXT, ai_text TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS photos_job ON job_photos(job_id);
+CREATE TABLE IF NOT EXISTS ad_campaigns (id INTEGER PRIMARY KEY, name TEXT NOT NULL, business TEXT, service TEXT, goal TEXT, area TEXT, budget_day REAL, start_date TEXT, end_date TEXT, audience TEXT, headline TEXT, primary_text TEXT, description TEXT, cta TEXT, status TEXT NOT NULL DEFAULT 'idea', spend REAL, leads INTEGER, notes TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));

@@ -84,7 +84,7 @@ export function bizFor(service) { return /industrial|millwright|welding|fabricat
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines'];
+const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
@@ -118,7 +118,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/map" data-tab="map">Team map</a><a href="#/bank" data-tab="bank">Banking</a><a href="#/scan" data-tab="scan">Market scanner</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calls" data-tab="calls">Call list</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="leads">Leads</a><a href="#/customers" data-tab="customers">Customers</a><a href="#/all" data-tab="all">Everyone</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/quotes" data-tab="quotes">Quotes</a><a href="#/invoices" data-tab="invoices">Invoices</a><a href="#/time" data-tab="time">Time</a><a href="#/reports" data-tab="reports">Reports</a><a href="#/map" data-tab="map">Team map</a><a href="#/bank" data-tab="bank">Banking</a><a href="#/scan" data-tab="scan">Market scanner</a><a href="#/ads" data-tab="ads">Facebook ads</a><a href="#/texts" data-tab="texts">Texts</a><a href="#/emails" data-tab="emails">Emails</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -502,6 +502,58 @@ async function api(req, db, user, parts, url, env) {
         if (inv.job_id) await db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE id = ? AND NOT EXISTS (SELECT 1 FROM invoices WHERE job_id = ? AND status IN ('draft','sent'))").bind(inv.job_id, inv.job_id).run();
         return json({ ok: true });
       }
+    }
+  }
+
+  if (res === 'photo' && id && m === 'GET') {
+    const ph = await db.prepare('SELECT p.mime, p.data, p.job_id FROM job_photos p WHERE p.id = ?').bind(id).first();
+    if (!ph || (isTech && !(await techJob(ph.job_id)))) return json({ ok: false, error: 'Not found' }, 404);
+    return new Response(unb64(ph.data), { headers: withSec({ 'Content-Type': ph.mime || 'image/jpeg', 'Cache-Control': 'private, max-age=86400' }) });
+  }
+  if (res === 'ads') {
+    if (isTech) return deny();
+    const adFields = (d) => {
+      const f = {}, num = (v) => { const n = parseFloat(String(v ?? '').replace(/[$,\s]/g, '')); return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null; };
+      const one = (k, n) => { if (k in d) f[k] = orNull(oneLine(d[k], n)); };
+      one('name', 120); one('service', 60); one('goal', 40); one('area', 200); one('audience', 600); one('headline', 80); one('description', 120); one('cta', 30);
+      if ('business' in d) f.business = BUSINESSES.includes(d.business) ? d.business : null;
+      if ('primary_text' in d) f.primary_text = orNull(clip(d.primary_text, 1500));
+      if ('notes' in d) f.notes = orNull(clip(d.notes, 1500));
+      if ('budget_day' in d) f.budget_day = num(d.budget_day);
+      if ('spend' in d) f.spend = num(d.spend);
+      if ('leads' in d) { const n = parseInt(d.leads, 10); f.leads = Number.isFinite(n) && n >= 0 ? n : null; }
+      if ('start_date' in d) f.start_date = dateOrNull(d.start_date);
+      if ('end_date' in d) f.end_date = dateOrNull(d.end_date);
+      if ('status' in d) f.status = ['idea', 'ready', 'running', 'paused', 'done'].includes(d.status) ? d.status : 'idea';
+      return f;
+    };
+    if (!id && m === 'GET') {
+      const rows = await db.prepare("SELECT a.*, (SELECT COUNT(*) FROM contacts c WHERE (c.source LIKE '%acebook%' OR c.source LIKE '%Meta%' OR c.source LIKE '%nstagram%') AND (a.start_date IS NULL OR c.created_at >= a.start_date) AND (a.end_date IS NULL OR c.created_at <= a.end_date || ' 23:59:59') AND (a.business IS NULL OR c.business = a.business)) AS crm_leads FROM ad_campaigns a ORDER BY CASE a.status WHEN 'running' THEN 0 WHEN 'ready' THEN 1 WHEN 'idea' THEN 2 WHEN 'paused' THEN 3 ELSE 4 END, a.id DESC LIMIT 100").all();
+      return json({ ok: true, ads: rows.results });
+    }
+    if (!id && m === 'POST') {
+      const f = adFields({ status: 'idea', ...body });
+      if (!f.name) return json({ ok: false, error: 'Give the campaign a name.' }, 400);
+      f.created_by = user.id;
+      return json({ ok: true, id: await insert(db, 'ad_campaigns', f) });
+    }
+    if (id && !sub && m === 'GET') {
+      const a = await db.prepare('SELECT * FROM ad_campaigns WHERE id = ?').bind(id).first();
+      return a ? json({ ok: true, ad: a }) : json({ ok: false, error: 'Not found' }, 404);
+    }
+    if (id && !sub && m === 'PUT') { const f = adFields(body); if ('name' in f && !f.name) return json({ ok: false, error: 'Give the campaign a name.' }, 400); await update(db, 'ad_campaigns', id, f); return json({ ok: true }); }
+    if (id && !sub && m === 'DELETE') { await db.prepare('DELETE FROM ad_campaigns WHERE id = ?').bind(id).run(); return json({ ok: true }); }
+    if (id && sub === 'write' && m === 'POST') {
+      const a = await db.prepare('SELECT * FROM ad_campaigns WHERE id = ?').bind(id).first();
+      if (!a) return json({ ok: false, error: 'Not found' }, 404);
+      if (!env.AI) return json({ ok: false, error: 'Jarvis is not switched on yet.' }, 503);
+      const sys = `You write Facebook and Instagram ads for J&J Coastal Complete, a small local business in Madeira Beach, Florida owned by Jaden Meadows. Write like a real local tradesman: plain, friendly, specific, no hype, no fake claims, no made-up reviews, discounts or guarantees unless the brief gives them. Follow Meta ad rules: no personal attributes ("Are you..."), no before-and-after body claims. Reply with ONLY JSON: {"variants":[{"headline":"max 40 chars","primary_text":"2 to 4 short lines","description":"max 30 chars","cta":"Get quote|Call now|Send message|Learn more|Book now"}]} with 3 variants.\n\n${KNOWLEDGE}`;
+      const u = `Brief:\nBusiness: ${a.business || 'J&J Coastal'}\nService: ${a.service || ''}\nGoal: ${a.goal || 'leads'}\nArea: ${a.area || 'Pinellas County beaches'}\nWho it is for: ${a.audience || ''}\nJaden's notes: ${oneLine(body.notes || a.notes || '', 600)}`;
+      let out; try { out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: u }], max_tokens: 900, temperature: 0.6, response_format: { type: 'json_object' } }); } catch { return json({ ok: false, error: 'Jarvis could not write it just now. Try again in a minute.' }, 502); }
+      let v = []; try { const r = typeof out.response === 'string' ? JSON.parse(out.response) : out.response; v = (r && r.variants) || []; } catch {}
+      v = v.slice(0, 3).map((x) => ({ headline: oneLine(x.headline, 80), primary_text: clip(x.primary_text, 1500), description: oneLine(x.description, 120), cta: oneLine(x.cta, 30) })).filter((x) => x.headline || x.primary_text);
+      if (!v.length) return json({ ok: false, error: 'Jarvis could not write it just now. Try again.' }, 502);
+      return json({ ok: true, variants: v });
     }
   }
 
@@ -1237,6 +1289,45 @@ async function api(req, db, user, parts, url, env) {
       if (f.status === 'scheduled' && f.scheduled_for) await queueText(db, 'job_scheduled', cid, newId);
       return json({ ok: true, id: newId });
     }
+    if (id && sub === 'photos') {
+      if (m === 'GET' && !parts[3]) {
+        const rows = await db.prepare('SELECT p.id, p.caption, p.ai_text, p.created_at, u.name AS by_name FROM job_photos p LEFT JOIN users u ON u.id = p.created_by WHERE p.job_id = ? ORDER BY p.id DESC LIMIT 60').bind(id).all();
+        return json({ ok: true, photos: rows.results });
+      }
+      if (m === 'POST' && !parts[3]) {
+        const mm = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(body.data || ''));
+        if (!mm || mm[2].length > 2000000) return json({ ok: false, error: 'That photo could not be read. Try a smaller one.' }, 400);
+        if (!(await db.prepare('SELECT id FROM jobs WHERE id = ?').bind(id).first())) return json({ ok: false, error: 'Not found' }, 404);
+        const n = await db.prepare('SELECT COUNT(*) AS n FROM job_photos WHERE job_id = ?').bind(id).first();
+        if (n.n >= 60) return json({ ok: false, error: 'This job already has 60 photos.' }, 400);
+        const r = await db.prepare('INSERT INTO job_photos (job_id, mime, data, caption, created_by) VALUES (?, ?, ?, ?, ?)').bind(id, 'image/' + mm[1], mm[2], orNull(oneLine(body.caption, 200)), user.id).run();
+        return json({ ok: true, id: r.meta.last_row_id });
+      }
+      const pid = /^\d+$/.test(parts[3] || '') ? Number(parts[3]) : null;
+      if (pid && parts[4] === 'ask' && m === 'POST') {
+        const ph = await db.prepare('SELECT p.id, p.data, p.mime, j.title, j.service, j.details FROM job_photos p JOIN jobs j ON j.id = p.job_id WHERE p.id = ? AND p.job_id = ?').bind(pid, id).first();
+        if (!ph) return json({ ok: false, error: 'Not found' }, 404);
+        if (!env.AI) return json({ ok: false, error: 'Jarvis is not switched on yet.' }, 503);
+        const q = oneLine(body.question, 300);
+        let seen = '';
+        try {
+          const bytes = [...unb64(ph.data)];
+          const v = await env.AI.run('@cf/llava-hf/llava-1.5-7b-hf', { image: bytes, prompt: 'Describe this job-site photo for a tradesman: the equipment or part, make or model if readable, its condition, and any visible damage, wear, leaks, rust or loose parts. Be specific and short.', max_tokens: 350 });
+          seen = String((v && (v.description || v.response)) || '').trim();
+        } catch (e) { return json({ ok: false, error: 'Jarvis could not read the photo just now. Try again in a minute.' }, 502); }
+        let answer = seen;
+        try {
+          const sys = `You are Jarvis, the assistant for J&J Coastal Complete (handyman, mobile mechanic for cars, trucks, boats and jet skis, and J&J Industrial Worx millwright work). A photo from a job was described by an image model (it can be wrong). Using that description and the job details, explain in plain words what the job likely is, what to check next, likely parts or tools, safety notes, and answer Jaden's question if he asked one. Say clearly when you are unsure. Keep it under 180 words, short lines, no markdown headers.\n\n${KNOWLEDGE}`;
+          const u = `Job: ${ph.title || ''}${ph.service ? ' (' + ph.service + ')' : ''}\nJob notes: ${clip(ph.details, 600) || 'none'}\nPhoto description: ${seen}\nJaden's question: ${q || 'What am I looking at and what should I do next?'}`;
+          const o = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: u }], max_tokens: 500, temperature: 0.3 });
+          if (o && o.response) answer = String(o.response).trim();
+        } catch {}
+        const textOut = clip((q ? 'Q: ' + q + '\n' : '') + answer + (seen && answer !== seen ? '\n\nWhat the photo shows: ' + seen : ''), 4000);
+        await db.prepare('UPDATE job_photos SET ai_text = ? WHERE id = ?').bind(textOut, pid).run();
+        return json({ ok: true, text: textOut });
+      }
+      if (pid && m === 'DELETE') { await db.prepare('DELETE FROM job_photos WHERE id = ? AND job_id = ?').bind(pid, id).run(); return json({ ok: true }); }
+    }
     if (id && sub === 'clock' && m === 'POST') {
       const jb = await db.prepare('SELECT id, contact_id, title FROM jobs WHERE id = ?').bind(id).first();
       if (!jb) return json({ ok: false, error: 'Not found' }, 404);
@@ -1317,7 +1408,7 @@ async function api(req, db, user, parts, url, env) {
       return json({ ok: true });
     }
     if (id && m === 'DELETE') {
-      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('UPDATE quotes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM job_costs WHERE job_id = ?').bind(id), db.prepare('DELETE FROM time_entries WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
+      await db.batch([db.prepare('UPDATE notes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('UPDATE quotes SET job_id = NULL WHERE job_id = ?').bind(id), db.prepare('DELETE FROM job_costs WHERE job_id = ?').bind(id), db.prepare('DELETE FROM job_photos WHERE job_id = ?').bind(id), db.prepare('DELETE FROM time_entries WHERE job_id = ?').bind(id), db.prepare('DELETE FROM jobs WHERE id = ?').bind(id)]);
       return json({ ok: true });
     }
   }

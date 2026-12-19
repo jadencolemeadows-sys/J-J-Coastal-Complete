@@ -401,6 +401,7 @@
           ((d.quotes || []).map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>Quote ' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('')) +
           (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button>' : '') +
           ((d.invoices || []).some(function (v) { return v.status !== 'void'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
+        '<section class="card"><div class="bar"><h2>Photos</h2><label class="btn solid sm">Add photo<input type="file" accept="image/*" capture="environment" id="phin" hidden multiple></label></div><div id="phbox"><p class="muted small">Loading photos...</p></div><p class="muted small">Tap Ask Jarvis on a photo for a breakdown of what it shows and what to check next. It is a second opinion, so check it yourself.</p></section>' +
         (function () {
           var cl = []; try { cl = JSON.parse(j.checklist || '[]') || []; } catch (e) {}
           var doneN = cl.filter(function (x) { return x.d; }).length;
@@ -438,6 +439,31 @@
       [].forEach.call(view.querySelectorAll('[data-clrm]'), function (b) { b.addEventListener('click', function () { clist.splice(+b.getAttribute('data-clrm'), 1); saveCl(); }); });
       var clf = document.getElementById('clf'); if (clf) clf.addEventListener('submit', function (e) { e.preventDefault(); var t = clf.querySelector('[name=t]').value.trim(); if (!t) return; clist.push({ t: t, d: false }); saveCl('Added'); });
       var cls = document.getElementById('clstd'); if (cls) cls.addEventListener('click', function () { clist = CL_STD[clKind(j)].map(function (t) { return { t: t, d: false }; }); saveCl('Checklist added'); });
+      function loadPhotos() {
+        return api('jobs/' + j.id + '/photos').then(function (p) {
+          var box = document.getElementById('phbox'); if (!box) return;
+          box.innerHTML = p.photos.length ? '<div class="phgrid">' + p.photos.map(function (x) {
+            return '<figure class="ph"><a href="/crm/api/photo/' + x.id + '" target="_blank" rel="noopener"><img loading="lazy" src="/crm/api/photo/' + x.id + '" alt="' + esc(x.caption || 'Job photo') + '"></a><figcaption>' + esc([x.caption, x.by_name, when(x.created_at)].filter(Boolean).join(' · ')) + '</figcaption>' +
+              (x.ai_text ? '<div class="phai"><b class="nk">Jarvis</b><p>' + esc(x.ai_text) + '</p></div>' : '') +
+              '<div class="acts"><button class="btn sm" data-phask="' + x.id + '">Ask Jarvis</button>' + (tech ? '' : '<button class="btn sm" data-phdel="' + x.id + '">Delete</button>') + '</div></figure>';
+          }).join('') + '</div>' : '<p class="muted small">No photos yet. Take before and after shots right from your phone.</p>';
+          [].forEach.call(box.querySelectorAll('[data-phask]'), function (b) { b.addEventListener('click', function () {
+            var q = prompt('Ask Jarvis about this photo (or leave it blank for a full breakdown):', ''); if (q === null) return;
+            b.disabled = true; b.textContent = 'Jarvis is looking...';
+            api('jobs/' + j.id + '/photos/' + b.getAttribute('data-phask') + '/ask', { method: 'POST', body: { question: q } }).then(loadPhotos).catch(function (e) { b.disabled = false; b.textContent = 'Ask Jarvis'; fail(e); });
+          }); });
+          [].forEach.call(box.querySelectorAll('[data-phdel]'), function (b) { b.addEventListener('click', function () { if (!confirm('Delete this photo?')) return; api('jobs/' + j.id + '/photos/' + b.getAttribute('data-phdel'), { method: 'DELETE' }).then(loadPhotos).catch(fail); }); });
+        }).catch(function () {});
+      }
+      loadPhotos();
+      var phin = document.getElementById('phin');
+      if (phin) phin.addEventListener('change', function () {
+        var files = [].slice.call(phin.files || []).slice(0, 8); if (!files.length) return;
+        var cap = files.length === 1 ? prompt('Caption (optional), like Before, After or Serial plate:', '') : '';
+        toast('Uploading ' + files.length + ' photo' + (files.length > 1 ? 's' : '') + '...');
+        files.reduce(function (pr, file) { return pr.then(function () { return shrink(file).then(function (data) { return api('jobs/' + j.id + '/photos', { method: 'POST', body: { data: data, caption: cap || '' } }); }); }); }, Promise.resolve())
+          .then(function () { toast('Photos saved'); phin.value = ''; return loadPhotos(); }).catch(fail);
+      });
       var ci = document.getElementById('clkin'); if (ci) ci.addEventListener('click', function () { api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'in' } }).then(function () { toast('Timer started'); syncGeo(); return job(j.id); }).catch(fail); });
       var co = document.getElementById('clkout'); if (co) co.addEventListener('click', function () { var nt = prompt('Anything to note about this visit? (optional)', ''); if (nt === null) return; api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'out', note: nt } }).then(function () { toast('Timer stopped'); return job(j.id); }).catch(fail); });
       var cf = document.getElementById('costf'); if (cf) cf.addEventListener('submit', function (e) { e.preventDefault(); api('jobs/' + j.id + '/costs', { method: 'POST', body: formData(cf) }).then(function () { toast('Cost added'); return job(j.id); }).catch(fail); });
@@ -1038,6 +1064,79 @@
     PIPE_ST = LEAD_ST.slice(0, 5 + extra.length);
     BOARD = PIPE_ST.slice();
   }
+  function shrink(file) {
+    return new Promise(function (resolve, reject) {
+      var rd = new FileReader();
+      rd.onerror = function () { reject(new Error('That photo could not be read.')); };
+      rd.onload = function () {
+        var img = new Image();
+        img.onerror = function () { reject(new Error('That photo could not be read.')); };
+        img.onload = function () {
+          var max = 1400, w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
+          var cv = document.createElement('canvas'); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
+          cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+          resolve(cv.toDataURL('image/jpeg', 0.8));
+        };
+        img.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    });
+  }
+  // ---------- Meta ads planner ----------
+  var AD_ST = [['idea', 'Idea'], ['ready', 'Ready to post'], ['running', 'Running'], ['paused', 'Paused'], ['done', 'Done']];
+  function ads() {
+    setTab('ads');
+    return api('ads').then(function (d) {
+      view.innerHTML = '<div class="bar"><h1>Facebook and Instagram ads</h1><button class="btn solid sm" id="adnew">+ New campaign</button></div>' +
+        '<p class="muted pad small">Plan each ad here with Jarvis, then post it yourself in Meta Ads Manager. Leads from Facebook or Instagram are counted from the CRM, and you add the spend.</p>' +
+        '<section class="card list">' + (d.ads.map(function (a) {
+          var leads = a.leads != null ? a.leads : a.crm_leads, cpl = a.spend && leads ? a.spend / leads : null;
+          return '<a class="row" href="#/ad/' + a.id + '"><div class="row-main"><b>' + esc(a.name) + '</b><span class="sub">' + esc([a.service, a.area, a.budget_day ? money(a.budget_day) + '/day' : '', a.start_date ? nice(a.start_date) + (a.end_date ? ' to ' + nice(a.end_date) : '') : ''].filter(Boolean).join(' · ')) + '</span></div>' +
+            '<div class="row-side">' + (a.business ? bizTag(a.business) : '') + '<span class="pill">' + esc(label(AD_ST, a.status)) + '</span><span class="amt">' + leads + ' leads' + (cpl ? ' · ' + money(cpl) + ' each' : '') + '</span></div></a>';
+        }).join('') || '<p class="muted">No campaigns yet. Tap New campaign and Jarvis will help write it.</p>') + '</section>';
+      document.getElementById('adnew').addEventListener('click', function () {
+        var n = prompt('Name the campaign, like Boat tune-ups spring or Handyman Madeira Beach:', ''); if (!n) return;
+        api('ads', { method: 'POST', body: { name: n, business: curBiz() || 'J&J Coastal' } }).then(function (r) { location.hash = '#/ad/' + r.id; }).catch(fail);
+      });
+    });
+  }
+  function ad(id) {
+    setTab('ads');
+    return Promise.all([api('ads/' + id), trades()]).then(function (rr) {
+      var a = rr[0].ad, tr = rr[1] || [];
+      var f = function (n, lab, v, ph, type) { return '<label>' + lab + '<input name="' + n + '"' + (type ? ' type="' + type + '"' : '') + ' maxlength="200" placeholder="' + esc(ph || '') + '" value="' + esc(v == null ? '' : v) + '"></label>'; };
+      view.innerHTML = '<div class="bar"><h1>' + esc(a.name) + '</h1><select id="adst">' + opts(AD_ST, a.status) + '</select></div>' +
+        '<form class="card form" id="adf"><h2>The plan</h2>' + f('name', 'Name', a.name) +
+        '<div class="two"><label>Business<select name="business">' + opts([['J&J Coastal', 'J&J Coastal'], ['J&J Industrial Worx', 'J&J Industrial Worx']], a.business || 'J&J Coastal') + '</select></label>' + f('service', 'Service', a.service, 'Boat tune-ups') + '</div>' +
+        '<div class="two"><label>Goal<select name="goal">' + opts([['leads', 'Get leads (form)'], ['messages', 'Get messages'], ['calls', 'Get calls'], ['traffic', 'Visits to the website']], a.goal || 'leads') + '</select></label>' + f('budget_day', 'Budget per day ($)', a.budget_day, '20') + '</div>' +
+        f('area', 'Area', a.area, 'Madeira Beach, Treasure Island, St. Pete Beach, 15 miles') +
+        '<div class="two">' + f('start_date', 'Start', a.start_date, '', 'date') + f('end_date', 'End', a.end_date, '', 'date') + '</div>' +
+        '<label>Who it is for<textarea name="audience" rows="2" maxlength="600" placeholder="Boat owners near the beaches, homeowners 35+, Airbnb hosts">' + esc(a.audience || '') + '</textarea></label>' +
+        '<label>Notes for Jarvis (offer, season, photos you have)<textarea name="notes" rows="2" maxlength="1500">' + esc(a.notes || '') + '</textarea></label>' +
+        '<h2>The ad</h2><button class="btn sm" type="button" id="adwrite">Ask Jarvis to write 3 versions</button><div id="advars"></div>' +
+        f('headline', 'Headline', a.headline) + '<label>Main text<textarea name="primary_text" rows="4" maxlength="1500">' + esc(a.primary_text || '') + '</textarea></label>' +
+        '<div class="two">' + f('description', 'Description', a.description) + f('cta', 'Button', a.cta, 'Get quote') + '</div>' +
+        '<h2>Results</h2><div class="two">' + f('spend', 'Spent so far ($)', a.spend) + f('leads', 'Leads (leave empty to count from the CRM)', a.leads) + '</div>' +
+        '<button class="btn solid wide" type="submit">Save</button></form>' +
+        '<section class="card"><h2>Post it</h2><p class="small">Open Ads Manager, make a new campaign with this goal and budget, and paste the headline and text. Tag new leads with the source Facebook so they count here.</p><div class="acts"><a class="btn solid" target="_blank" rel="noopener" href="https://adsmanager.facebook.com/">Open Meta Ads Manager</a><button class="btn" id="adcopy">Copy the ad text</button></div></section>' +
+        '<section class="card"><button class="btn danger wide" id="addel">Delete this campaign</button></section>';
+      var form = document.getElementById('adf');
+      function save(extra) { var b = formData(form); Object.keys(extra || {}).forEach(function (k) { b[k] = extra[k]; }); return api('ads/' + a.id, { method: 'PUT', body: b }); }
+      form.addEventListener('submit', function (e) { e.preventDefault(); save().then(function () { toast('Saved'); }).catch(fail); });
+      document.getElementById('adst').addEventListener('change', function (e) { save({ status: e.target.value }).then(function () { toast('Updated'); }).catch(fail); });
+      document.getElementById('adwrite').addEventListener('click', function () {
+        var b = document.getElementById('adwrite'); b.disabled = true; b.textContent = 'Jarvis is writing...';
+        save().then(function () { return api('ads/' + a.id + '/write', { method: 'POST', body: {} }); }).then(function (r) {
+          b.disabled = false; b.textContent = 'Write 3 more';
+          document.getElementById('advars').innerHTML = r.variants.map(function (v, i) { return '<div class="act"><b class="nk">Version ' + (i + 1) + '</b><p><b>' + esc(v.headline) + '</b>\n' + esc(v.primary_text) + '\n<i>' + esc(v.description) + ' · ' + esc(v.cta) + '</i></p><button class="btn sm solid" type="button" data-usev="' + i + '">Use this one</button></div>'; }).join('');
+          [].forEach.call(view.querySelectorAll('[data-usev]'), function (u) { u.addEventListener('click', function () { var v = r.variants[+u.getAttribute('data-usev')]; ['headline', 'primary_text', 'description', 'cta'].forEach(function (k) { form.querySelector('[name=' + k + ']').value = v[k] || ''; }); toast('Copied into the ad. Tap Save.'); }); });
+        }).catch(function (e) { b.disabled = false; b.textContent = 'Ask Jarvis to write 3 versions'; fail(e); });
+      });
+      document.getElementById('adcopy').addEventListener('click', function () { var t = [form.querySelector('[name=headline]').value, form.querySelector('[name=primary_text]').value, form.querySelector('[name=description]').value].filter(Boolean).join('\n\n'); if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Copied'); }).catch(function () { prompt('Copy this', t); }); else prompt('Copy this', t); });
+      document.getElementById('addel').addEventListener('click', function () { if (!confirm('Delete this campaign plan?')) return; api('ads/' + a.id, { method: 'DELETE' }).then(function () { location.hash = '#/ads'; }).catch(fail); });
+    });
+  }
+
   // ---------- tasks, team map, banking, county scanner ----------
   function tasksCard(list) {
     return '<section class="card"><div class="bar"><h2>Open tasks</h2><span class="muted small">' + list.length + ' open</span></div>' +
@@ -1513,6 +1612,8 @@
       case 'map': p = teamMap(); break;
       case 'bank': p = bank(); break;
       case 'scan': p = scanner(h[1]); break;
+      case 'ads': p = ads(); break;
+      case 'ad': p = ad(h[1]); break;
       case 'quote': p = quote(h[1]); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;
