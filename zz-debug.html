@@ -1,0 +1,8 @@
+<!doctype html><meta name="robots" content="noindex"><meta name="viewport" content="width=device-width,initial-scale=1">
+<iframe id="f" src="/services/handyman/" style="width:390px;height:700px;border:0"></iframe><pre id="o" style="font:12px monospace;white-space:pre-wrap"></pre>
+<script>
+f.onload=function(){var d=f.contentDocument,w=f.contentWindow,out=[];
+var els=[d.querySelector('header.site'),d.querySelector('header.site .bar')].concat([].slice.call(d.querySelector('header.site .bar').children)).concat([d.querySelector('details.menu > summary'),d.querySelector('nav.mainnav'),d.querySelector('.wordmark')]);
+els.forEach(function(e){if(!e)return;var r=e.getBoundingClientRect(),c=w.getComputedStyle(e);out.push(e.tagName+'.'+e.className+' top='+r.top+' h='+r.height+' w='+r.width+' pad='+c.paddingTop+'/'+c.paddingBottom+' mar='+c.marginTop+'/'+c.marginBottom+' minh='+c.minHeight+' disp='+c.display+' pos='+c.position+' lh='+c.lineHeight+' fs='+c.fontSize);});
+o.textContent=out.join('\n');};
+</script>
