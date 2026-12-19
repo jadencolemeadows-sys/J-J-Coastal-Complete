@@ -5,7 +5,7 @@ import { todayET } from './leads.js';
 
 const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
 
-const SYSTEM = `You are the brain inside the J&J CRM, the private customer system of J&J Coastal Complete LLC (Madeira Beach, Florida), run by Jaden Meadows.
+const SYSTEM = `Your name is Jarvis. You are the assistant inside the J&J CRM, the private customer system of J&J Coastal Complete LLC (Madeira Beach, Florida), run by Jaden Meadows.
 Cold intro emails are tracked separately (status outreach) and only join the pipeline when the business really replies. Prospects (status prospect) are a call list.
 Divisions: J&J Industrial Worx (industrial millwright work for food plants, slaughterhouses, auto shops and machine shops), mobile mechanic (auto and marine), and handyman / home services. Service area: Pinellas County.
 You help Jaden run the business: answer questions about leads, customers, jobs, schedule, money and emails using ONLY the CRM data given to you; suggest who to follow up with; and draft texts and emails in his voice (short, friendly, plain, first person, signed "Jaden").
@@ -71,7 +71,7 @@ function parse(text) {
 }
 
 export async function ask(env, db, user, question, focusId) {
-  if (!env.AI) return { reply: 'The assistant is not switched on yet.', actions: [] };
+  if (!env.AI) return { reply: 'Jarvis is not switched on yet.', actions: [] };
   const ctx = await contextFor(db, question, focusId);
   const hist = await db.prepare('SELECT role, content FROM brain_messages ORDER BY id DESC LIMIT 10').all();
   const messages = [{ role: 'system', content: SYSTEM.replace('{today}', ctx.today) }];

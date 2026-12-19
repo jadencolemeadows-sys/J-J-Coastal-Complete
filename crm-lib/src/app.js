@@ -689,12 +689,12 @@
     return api('brain').then(function (d) {
       var msgs = d.messages;
       function render() {
-        view.innerHTML = '<div class="bar"><h1>Brain</h1><button class="btn sm" id="bclear">Clear chat</button></div>' +
+        view.innerHTML = '<div class="bar"><h1>Jarvis</h1><button class="btn sm" id="bclear">Clear chat</button></div>' +
           '<section class="card chat" id="chat">' + (msgs.length ? msgs.map(function (m, mi) {
             var acts = []; try { acts = m.actions ? JSON.parse(m.actions) : []; } catch (e) {}
             return '<div class="msg ' + (m.role === 'user' ? 'me' : 'ai') + '"><p>' + esc(m.content) + '</p>' + (acts.length ? '<div class="acts-list">' + acts.map(function (a, i) { return actionCard(a, mi + ':' + i); }).join('') + '</div>' : '') + '</div>';
-          }).join('') : '<p class="muted">Ask about your leads, jobs, schedule and emails. Try: "Who should I call today?", "Draft a follow-up text to Jim\'s Body Shop", or "Book a $350 compressor repair for Jim on Monday at 9".</p>') + '</section>' +
-          '<form id="bform" class="card brainform"><textarea name="q" rows="2" maxlength="2000" placeholder="Ask the brain..." required></textarea><button class="btn solid" type="submit">Ask</button>' + (focus ? '<p class="muted small">Asking about the record you were on.</p>' : '') + '</form>';
+          }).join('') : '<p class="muted">I\'m Jarvis. Ask me about your leads, jobs, schedule and emails. Try: "Who should I call today?", "Draft a follow-up text to Jim\'s Body Shop", or "Book a $350 compressor repair for Jim on Monday at 9".</p>') + '</section>' +
+          '<form id="bform" class="card brainform"><textarea name="q" rows="2" maxlength="2000" placeholder="Ask Jarvis..." required></textarea><button class="btn solid" type="submit">Ask</button>' + (focus ? '<p class="muted small">Asking about the record you were on.</p>' : '') + '</form>';
         var chat = document.getElementById('chat'); chat.scrollTop = chat.scrollHeight;
         [].forEach.call(view.querySelectorAll('[data-act]'), function (b) {
           b.addEventListener('click', function () {
