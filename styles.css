@@ -1155,8 +1155,8 @@ header.site .wordmark small { margin-top: 0; line-height: 1; white-space: nowrap
   header.site.wide .bar { min-height: 58px; padding-top: 6px; padding-bottom: 6px; }
   header.site.wide .wordmark { font-size: 32px; }
   header.site.wide .wordmark small { font-size: 16px; letter-spacing: 0.14em; }
-  header.site.wide details.menu nav.mainnav { height: 48px; gap: 0 clamp(22px, 2.6vw, 40px); }
-  header.site.wide nav.mainnav a.l { font-size: 18px; font-weight: 600; }
+  header.site.wide details.menu nav.mainnav { height: 48px; gap: 0 clamp(14px, 2.4vw, 40px); flex-wrap: nowrap; }
+  header.site.wide nav.mainnav a.l { font-size: clamp(15px, 1.25vw, 18px); font-weight: 600; }
   header.site.wide .mreach { height: 58px; bottom: 48px; gap: 10px; }
   header.site.wide .mreach .btn { min-height: 40px; padding: 0 20px; font-size: 16px; }
   [id] { scroll-margin-top: 124px; }
