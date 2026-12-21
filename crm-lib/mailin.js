@@ -205,7 +205,7 @@ export async function processInbox(db, notify) {
 }
 
 export async function mailStatus(db) {
-  const r = await db.prepare("SELECT COUNT(*) AS n, MAX(received_at) AS last, SUM(result = 'reply') AS replies, MAX(CASE WHEN result IN ('reply','auto','bounce') THEN received_at END) AS last_match FROM mail_inbox").first();
+  const r = await db.prepare("SELECT COUNT(*) AS n, MAX(received_at) AS last, SUM(CASE WHEN result = 'reply' THEN 1 ELSE 0 END) AS replies, MAX(CASE WHEN result IN ('reply','auto','bounce') THEN received_at END) AS last_match FROM mail_inbox").first();
   const cf = await db.prepare("SELECT value FROM settings WHERE key = 'mail_confirm'").first();
   let confirm = null; try { confirm = cf ? JSON.parse(cf.value) : null; } catch (e) {}
   if (confirm && confirm.at < sqlTime(new Date(Date.now() - 3 * 86400000))) confirm = null;

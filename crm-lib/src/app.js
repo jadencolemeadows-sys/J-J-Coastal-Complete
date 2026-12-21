@@ -2042,6 +2042,7 @@
   window.addEventListener('hashchange', route);
   api('me').then(function (d) {
     ME = d.user;
+    if (d.test_copy && !document.getElementById('testcopy')) { var tb = document.createElement('div'); tb.id = 'testcopy'; tb.className = 'testcopy'; tb.textContent = 'Test copy on Supabase. Changes here do not touch your real CRM.'; document.body.insertBefore(tb, document.body.firstChild); }
     document.body.classList.add('role-' + ME.role);
     if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (t === 'money') { a.setAttribute('href', '#/invoices'); a.textContent = 'Invoices'; } if (t === 'team') { a.textContent = 'Timesheets'; a.setAttribute('href', '#/time'); } if (['home', 'jobs', 'money', 'settings', 'team'].indexOf(t) < 0) a.style.display = 'none'; });
     if (ME.role === 'tech' && fab) fab.remove();

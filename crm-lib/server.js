@@ -9,6 +9,7 @@ import { IMPORT_BLOB } from './import-intro.js';
 import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
 import { processInbox, mailStatus } from './mailin.js';
+import { pgDb, supabaseExec } from './pg.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -312,7 +313,7 @@ async function api(req, db, user, parts, url, env, context) {
   const techJob = async (jid) => !!(await db.prepare('SELECT id FROM jobs WHERE id = ? AND assigned_to = ?').bind(jid, user.id).first());
   const techContact = async (cid) => !!(await db.prepare('SELECT id FROM jobs WHERE contact_id = ? AND assigned_to = ?').bind(cid, user.id).first());
 
-  if (res === 'me' && m === 'GET') return json({ ok: true, user: { id: user.id, username: user.username, name: user.name, role } });
+  if (res === 'me' && m === 'GET') return json({ ok: true, user: { id: user.id, username: user.username, name: user.name, role }, test_copy: !!(env && env.TEST_COPY) });
 
   if (res === 'logout' && m === 'POST') {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(user.token_hash).run();
@@ -329,8 +330,8 @@ async function api(req, db, user, parts, url, env, context) {
     await queueDayBefore(db, today).catch(() => {});
     const biz = bizParam(url);
     const [fc, fj, nl, up, money, counts] = await db.batch([
-      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?2 IS NULL OR business = ?2) AND follow_up IS NOT NULL AND follow_up <= ?1 AND NOT (kind = 'lead' AND status IN ${OFF_PIPE}) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today, biz),
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.follow_up IS NOT NULL AND j.follow_up <= ?1 AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today, biz),
+      db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?2 IS NULL OR business = ?2) AND follow_up IS NOT NULL AND follow_up <= ?1 AND NOT (kind = 'lead' AND status IN ${OFF_PIPE}) ORDER BY follow_up, urgent DESC, id LIMIT 100`).bind(today, biz),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.follow_up IS NOT NULL AND j.follow_up <= ?1 AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up, j.id LIMIT 100`).bind(today, biz),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?1 IS NULL OR business = ?1) AND kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`).bind(biz),
       db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.scheduled_for >= ?1 AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for, j.start_time LIMIT 50`).bind(today, biz),
       db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?1,1,7) THEN amount END),0) AS paid_month FROM jobs WHERE (?2 IS NULL OR business = ?2)").bind(today, biz),
@@ -1000,8 +1001,8 @@ async function api(req, db, user, parts, url, env, context) {
       db.prepare("SELECT COALESCE(j.service,'Not set') AS trade, SUM(i.total) AS paid, COUNT(*) AS n FROM invoices i LEFT JOIN jobs j ON j.id = i.job_id WHERE i.status = 'paid' AND i.paid_at >= ?1 AND (?2 IS NULL OR i.business = ?2) GROUP BY trade ORDER BY paid DESC LIMIT 12").bind(start, biz),
       db.prepare("SELECT COALESCE(SUM(total),0) AS owed, COUNT(*) AS n, COALESCE(SUM(CASE WHEN due_date < ?1 THEN total END),0) AS overdue, COUNT(CASE WHEN due_date < ?1 THEN 1 END) AS overdue_n FROM invoices WHERE status = 'sent' AND (?2 IS NULL OR business = ?2)").bind(today, biz),
       db.prepare(`SELECT j.id, j.title, j.amount, c.name AS contact_name, COALESCE((SELECT SUM(amount) FROM job_costs WHERE job_id = j.id),0) AS costs, COALESCE((SELECT SUM(COALESCE(minutes,0)) FROM time_entries WHERE job_id = j.id),0) AS minutes
-        FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.status IN ('done','invoiced','paid') AND j.amount > 0 AND j.updated_at >= ?1 AND (?2 IS NULL OR j.business = ?2) ORDER BY (j.amount - costs) DESC LIMIT 10`).bind(start, biz),
-      db.prepare("SELECT COUNT(CASE WHEN status = 'approved' THEN 1 END) AS won, COUNT(CASE WHEN status = 'declined' THEN 1 END) AS lost, COUNT(CASE WHEN status = 'sent' THEN 1 END) AS waiting, COALESCE(AVG(CASE WHEN status = 'approved' THEN NULL END),0) AS x FROM quotes WHERE created_at >= ?1 AND (?2 IS NULL OR business = ?2)").bind(start, biz),
+        FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.status IN ('done','invoiced','paid') AND j.amount > 0 AND j.updated_at >= ?1 AND (?2 IS NULL OR j.business = ?2) ORDER BY (j.amount - COALESCE((SELECT SUM(amount) FROM job_costs WHERE job_id = j.id),0)) DESC LIMIT 10`).bind(start, biz),
+      db.prepare("SELECT COUNT(CASE WHEN status = 'approved' THEN 1 END) AS won, COUNT(CASE WHEN status = 'declined' THEN 1 END) AS lost, COUNT(CASE WHEN status = 'sent' THEN 1 END) AS waiting, COALESCE(AVG(CASE WHEN status = 'approved' THEN CAST(NULL AS REAL) END),0) AS x FROM quotes WHERE created_at >= ?1 AND (?2 IS NULL OR business = ?2)").bind(start, biz),
       db.prepare("SELECT COALESCE(SUM(total),0) AS paid, COUNT(*) AS n, COALESCE(AVG(total),0) AS avg FROM invoices WHERE status = 'paid' AND substr(paid_at,1,4) = substr(?1,1,4) AND (?2 IS NULL OR business = ?2)").bind(today, biz),
     ]);
     return json({ ok: true, start, months: byMonth.results, businesses: byBiz.results, trades: byTrade.results, owed: owed.results[0], top_jobs: top.results, quotes: qs.results[0], year: ytd.results[0] });
@@ -1355,9 +1356,9 @@ async function api(req, db, user, parts, url, env, context) {
       prospects: `status = 'prospect'`,
       customers: `kind = 'customer'`,
     }[list];
-    const rows = await db.prepare(`SELECT ${CONTACT_COLS},
+    const rows = await db.prepare(`SELECT * FROM (SELECT ${CONTACT_COLS},
         (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = contacts.id AND n.kind = 'call_out') AS last_call
-      FROM contacts WHERE (?1 IS NULL OR business = ?1) AND phone IS NOT NULL AND phone <> '' AND ${cond} AND (?2 IS NOT NULL)
+      FROM contacts WHERE (?1 IS NULL OR business = ?1) AND phone IS NOT NULL AND phone <> '' AND ${cond} AND (?2 IS NOT NULL)) x
       ORDER BY urgent DESC, CASE WHEN last_call IS NULL THEN 0 ELSE 1 END, last_call, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, id LIMIT 300`).bind(biz, today).all();
     return json({ ok: true, list, contacts: rows.results });
   }
@@ -1406,14 +1407,14 @@ async function api(req, db, user, parts, url, env, context) {
     await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0);
     const f = url.searchParams.get('filter') || 'all';
     const q = oneLine(url.searchParams.get('q'), 80);
-    const rows = await db.prepare(`SELECT c.id, c.name, c.email, c.phone, c.status, c.kind, c.details, c.follow_up,
+    const rows = await db.prepare(`SELECT * FROM (SELECT c.id, c.name, c.email, c.phone, c.status, c.kind, c.details, c.follow_up,
       (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out') AS sent_at,
       (SELECT substr(body, instr(body, 'Subject: ') + 9, instr(substr(body, instr(body, 'Subject: ') + 9), char(10)) - 1) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out' ORDER BY n.id LIMIT 1) AS subject,
       (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_in') AS replies,
       (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'auto_reply') AS autos,
       (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'bounce') AS bounces,
       (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = c.id AND n.kind IN ('email_in','auto_reply','bounce')) AS last_in
-      FROM contacts c WHERE c.source = 'Intro email' ${q ? 'AND (c.name LIKE ?1 OR c.email LIKE ?1 OR c.details LIKE ?1)' : ''} ORDER BY COALESCE(last_in, sent_at) DESC, c.name`).bind(...(q ? [`%${q.replace(/[%_]/g, '')}%`] : [])).all();
+      FROM contacts c WHERE c.source = 'Intro email' ${q ? 'AND (c.name LIKE ?1 OR c.email LIKE ?1 OR c.details LIKE ?1)' : ''}) x ORDER BY COALESCE(last_in, sent_at) DESC, name`).bind(...(q ? [`%${q.replace(/[%_]/g, '')}%`] : [])).all();
     let list = rows.results.map((r) => ({ ...r, state: r.replies ? 'replied' : r.bounces ? 'bounced' : r.autos ? 'auto' : r.sent_at ? 'sent' : 'not_sent' }));
     const counts = list.reduce((a, r) => { a[r.state] = (a[r.state] || 0) + 1; return a; }, { all: list.length });
     if (f !== 'all') list = list.filter((r) => r.state === f);
@@ -1421,7 +1422,7 @@ async function api(req, db, user, parts, url, env, context) {
   }
 
   if (res === 'trades' && m === 'GET') {
-    const rows = await db.prepare("SELECT service FROM contacts WHERE service IS NOT NULL UNION SELECT service FROM jobs WHERE service IS NOT NULL").all();
+    const rows = await db.prepare("SELECT service FROM contacts WHERE service IS NOT NULL UNION SELECT service FROM jobs WHERE service IS NOT NULL ORDER BY 1").all();
     return json({ ok: true, trades: rows.results.map((r) => r.service) });
   }
 
@@ -1692,7 +1693,7 @@ async function api(req, db, user, parts, url, env, context) {
       ]);
       const [costs, times, mine] = await db.batch([
         db.prepare('SELECT k.id, k.kind, k.description, k.amount, k.created_at, u.name AS by_name FROM job_costs k LEFT JOIN users u ON u.id = k.created_by WHERE k.job_id = ? ORDER BY k.id').bind(id),
-        db.prepare("SELECT t.user_id, u.name AS user_name, SUM(COALESCE(t.minutes, CAST(ROUND((julianday('now') - julianday(t.started_at)) * 1440) AS INTEGER))) AS minutes, COUNT(*) AS visits, MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS running_since FROM time_entries t JOIN users u ON u.id = t.user_id WHERE t.job_id = ? GROUP BY t.user_id").bind(id),
+        db.prepare("SELECT t.user_id, u.name AS user_name, SUM(COALESCE(t.minutes, CAST(ROUND((julianday('now') - julianday(t.started_at)) * 1440) AS INTEGER))) AS minutes, COUNT(*) AS visits, MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS running_since FROM time_entries t JOIN users u ON u.id = t.user_id WHERE t.job_id = ? GROUP BY t.user_id, u.name").bind(id),
         db.prepare('SELECT job_id, started_at FROM time_entries WHERE user_id = ? AND ended_at IS NULL').bind(user.id),
       ]);
       const qs = isTech ? { results: [] } : await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.job_id = ? ORDER BY q.id DESC`).bind(id).all();
@@ -2345,6 +2346,12 @@ async function intake(req, db, env) {
 }
 
 export async function handle(context) {
+  // TEST COPY: with SUPABASE_URL and SUPABASE_KEY set (only on the crm-supabase preview), every read and
+  // write goes to Supabase instead of D1. The live CRM branch has none of this code.
+  if (context.env && context.env.SUPABASE_URL && context.env.SUPABASE_KEY && /^crm-supabase\./.test(new URL(context.request.url).hostname)) {
+    const env2 = { ...context.env, DB: pgDb(supabaseExec(context.env.SUPABASE_URL, context.env.SUPABASE_KEY)), TEST_COPY: '1' };
+    context = { ...context, env: env2 };
+  }
   const { request: req, env } = context;
   const url = new URL(req.url);
   let path = url.pathname.replace(/\/+$/, '');
