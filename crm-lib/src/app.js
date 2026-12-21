@@ -571,6 +571,21 @@
   }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/crm/sw.js', { scope: '/crm/' }).catch(function () {});
 
+  // Email into the CRM: replies land the moment they arrive (Gmail forwards them to the CRM's address).
+  function mailCard() {
+    var box = document.getElementById('mailcard'); if (!box) return;
+    api('mailin').then(function (d) {
+      var live = !!d.last;
+      box.innerHTML = '<section class="card"><h2>Email into the CRM</h2>' +
+        '<p class="small">The CRM\'s email address is <b>' + esc(d.address) + '</b>. Every email that reaches it is filed on the matching lead or customer within seconds, and you get a phone alert for a real reply. Mail from people who are not in the CRM is thrown away.</p>' +
+        (d.confirm ? '<div class="notice"><p><b>Gmail sent a forwarding check.</b>' + (d.confirm.code ? ' Your code is <b class="code">' + esc(d.confirm.code) + '</b>.' : ' Open Gmail\'s forwarding settings to finish.') + '</p><p class="muted small">In Gmail, open Settings, then Forwarding and POP/IMAP, and enter the code next to the CRM address. Then press Save Changes.</p><button class="btn sm" id="mailseen">Done, hide this</button></div>' : '') +
+        '<p class="kv"><span class="pill ' + (live ? 'cust' : '') + '">' + (live ? 'Working' : 'Waiting for the first email') + '</span>' +
+        (live ? ' <span class="muted small">Last email ' + esc(when(d.last)) + ' \u00b7 ' + d.replies + ' repl' + (d.replies === 1 ? 'y' : 'ies') + ' filed</span>' : '') + '</p>' +
+        '<p class="muted small">To send your Gmail replies here: in Gmail, open Settings, Forwarding and POP/IMAP, tap Add a forwarding address and enter ' + esc(d.address) + '. Then pick Forward a copy of incoming mail, and keep Gmail\'s copy in the inbox.</p></section>';
+      var seen = document.getElementById('mailseen');
+      if (seen) seen.addEventListener('click', function () { api('mailin/seen', { method: 'POST' }).then(mailCard).catch(fail); });
+    }).catch(function () { box.innerHTML = ''; });
+  }
   function settings() {
     setTab('settings');
     var tech = ME.role === 'tech', owner = ME.role === 'owner';
@@ -579,6 +594,7 @@
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
         (tech ? '' : alertsCard()) +
+        (owner ? '<div id="mailcard"></div>' : '') +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
           '<section class="card"><h2>Google review link</h2><p class="muted small">Used when you ask a customer for a review after a paid job. In your Google Business Profile, tap Ask for reviews and copy the link.</p><form id="revf" class="form"><input name="review_link" maxlength="500" placeholder="https://g.page/r/..." value="' + esc(st.review_link || '') + '"><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
@@ -595,6 +611,7 @@
         f.addEventListener('submit', function (e) { e.preventDefault(); var b = formData(f); api('automations/' + f.getAttribute('data-key'), { method: 'PUT', body: b }).then(function () { toast('Saved'); }).catch(fail); });
       });
       hookTextingSettings(); hookStripeSettings(); hookMetaSettings(); hookScoutSettings(); if (!tech) hookAlerts();
+      if (owner) mailCard();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       if (!tech) api('pipelines').then(function (P) {

@@ -127,3 +127,6 @@ CREATE TABLE IF NOT EXISTS meta_links (ext_id TEXT PRIMARY KEY, contact_id INTEG
 CREATE TABLE IF NOT EXISTS text_addresses (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, message_id INTEGER, address TEXT NOT NULL, text TEXT, lat REAL, lng REAL, job_id INTEGER, eta_min INTEGER, eta_sent_at TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS textaddr_contact ON text_addresses(contact_id);
 CREATE TABLE IF NOT EXISTS push_subs (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, endpoint TEXT UNIQUE NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, ua TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+
+-- Emails that reach the CRM's own address (the jj-crm-mail Worker saves them; the CRM reads and files them, then drops the copy).
+CREATE TABLE IF NOT EXISTS mail_inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, mail_from TEXT, rcpt_to TEXT, raw TEXT, size INTEGER, cut INTEGER DEFAULT 0, received_at TEXT DEFAULT (datetime('now')), done_at TEXT, result TEXT, contact_id INTEGER);

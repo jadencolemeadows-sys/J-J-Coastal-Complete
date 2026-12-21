@@ -8,6 +8,7 @@ import { ensureAutomations, queueText, queueDayBefore } from './texts.js';
 import { IMPORT_BLOB } from './import-intro.js';
 import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
+import { processInbox, mailStatus } from './mailin.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -71,6 +72,18 @@ async function newSession(db, userId) {
   return token;
 }
 
+const MAIL_ADDR = 'crm@jjcoastalcomplete.pro';
+// The instant email feed and the Gmail check can both log one reply: show it once.
+function dedupeEmails(list) {
+  const seen = [];
+  return list.filter((n) => {
+    if (n.kind !== 'email_in' && n.kind !== 'auto_reply') return true;
+    const sub = (/\nSubject: ([^\n]*)/.exec('\n' + n.body) || [])[1] || n.body.slice(0, 60);
+    const t = Date.parse(n.created_at.replace(' ', 'T') + 'Z');
+    if (seen.some((x) => x.kind === n.kind && x.sub === sub && Math.abs(x.t - t) < 1800000)) return false;
+    seen.push({ kind: n.kind, sub, t }); return true;
+  });
+}
 const clip = (v, n) => (v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, n);
 const oneLine = (v, n) => clip(v, n).replace(/[\r\n]+/g, ' ');
 const orNull = (v) => (v === '' || v == null ? null : v);
@@ -655,6 +668,11 @@ async function api(req, db, user, parts, url, env, context) {
       try { await updateEta(db, env, open.job_id, user.id, lat, lng); } catch {}
       return json({ ok: true, tracking: true });
     }
+  }
+  if (res === 'mailin') {
+    if (!isOwner) return deny();
+    if (!idStr && m === 'GET') { await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0); return json({ ok: true, address: MAIL_ADDR, ...(await mailStatus(db)) }); }
+    if (idStr === 'seen' && m === 'POST') { await db.prepare("DELETE FROM settings WHERE key = 'mail_confirm'").run(); return json({ ok: true }); }
   }
   if (res === 'push') {
     if (isTech) return deny();
@@ -1385,6 +1403,7 @@ async function api(req, db, user, parts, url, env, context) {
   }
 
   if (res === 'emails' && m === 'GET') {
+    await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0);
     const f = url.searchParams.get('filter') || 'all';
     const q = oneLine(url.searchParams.get('q'), 80);
     const rows = await db.prepare(`SELECT c.id, c.name, c.email, c.phone, c.status, c.kind, c.details, c.follow_up,
@@ -1420,7 +1439,7 @@ async function api(req, db, user, parts, url, env, context) {
         db.prepare('SELECT n.id, n.job_id, n.kind, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? AND n.job_id IN (SELECT id FROM jobs WHERE assigned_to = ?) ORDER BY n.id DESC LIMIT 100').bind(id, user.id),
       ]);
       const lp = await db.prepare('SELECT id, caption, created_at FROM lead_photos WHERE contact_id = ? ORDER BY id DESC LIMIT 40').bind(id).all();
-      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, photos: lp.results, limited: true });
+      return json({ ok: true, contact: c, jobs: jobs.results, notes: dedupeEmails(notes.results), photos: lp.results, limited: true });
     }
     if (sub !== 'notes' || m !== 'POST') return deny();
   }
@@ -1469,7 +1488,7 @@ async function api(req, db, user, parts, url, env, context) {
         portal = pt && pt.portal_token;
       }
       const lp = await db.prepare('SELECT id, caption, created_at FROM lead_photos WHERE contact_id = ? ORDER BY id DESC LIMIT 40').bind(id).all();
-      return json({ ok: true, contact: c, jobs: jobs.results, notes: notes.results, quotes, portal, photos: lp.results });
+      return json({ ok: true, contact: c, jobs: jobs.results, notes: dedupeEmails(notes.results), quotes, portal, photos: lp.results });
     }
     if (id && !sub && m === 'PUT') {
       const f = contactFields(body, true);
@@ -2360,6 +2379,11 @@ export async function handle(context) {
   if (path === '/intake' && req.method === 'POST') return intake(req, db, env);
   if (path === '/stripe/webhook' && req.method === 'POST') return stripeWebhook(req, db, env);
   if (path.startsWith('/twilio/') && req.method === 'POST') return twilioWebhook(req, db, env, path, context);
+  // The CRM mail Worker saved a new email: read it now. Only reads what is already waiting in the database.
+  if (path === '/mail-ping' && req.method === 'POST') {
+    const n = await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0);
+    return json({ ok: true, n });
+  }
   const isApi = path.startsWith('/api/');
   if (isApi && req.method !== 'GET' && req.headers.get('X-CRM') !== '1') return json({ ok: false, error: 'Bad request' }, 400);
   if (path === '/api/login' && req.method === 'POST') return handleLogin(req, db);
