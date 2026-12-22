@@ -744,6 +744,28 @@ async function api(req, db, user, parts, url, env, context) {
     return json({ ok: true, people: people.results, jobs: jobs.results });
   }
 
+  // Address suggestions while typing (Google Places Autocomplete). Off until the Google key is saved,
+  // and stops at the monthly free amount so it never costs anything.
+  if (res === 'places' && idStr === 'suggest' && m === 'GET') {
+    const q = oneLine(url.searchParams.get('q'), 120);
+    if (q.length < 4) return json({ ok: true, list: [] });
+    const key = await googleKey(db, env);
+    if (!key) return json({ ok: true, list: [], off: true });
+    const ck = 'places_ac_' + todayET().slice(0, 7);
+    const used = Number(((await db.prepare('SELECT value FROM settings WHERE key = ?').bind(ck).first()) || {}).value || 0);
+    if (used >= PLACES_AC_FREE) return json({ ok: true, list: [], capped: true });
+    await setKV(db, ck, String(used + 1)).run();
+    try {
+      const r = await fetch('https://places.googleapis.com/v1/places:autocomplete', {
+        method: 'POST', signal: AbortSignal.timeout(5000),
+        headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key, 'X-Goog-FieldMask': 'suggestions.placePrediction.text' },
+        body: JSON.stringify({ input: q, includedRegionCodes: ['us'], locationBias: { circle: { center: { latitude: 27.7976, longitude: -82.7973 }, radius: 50000 } } }),
+      });
+      const d = await r.json().catch(() => ({}));
+      const list = (d.suggestions || []).map((x) => x.placePrediction && x.placePrediction.text && x.placePrediction.text.text).filter(Boolean).slice(0, 5).map((t) => oneLine(t, 200));
+      return json({ ok: true, list });
+    } catch { return json({ ok: true, list: [] }); }
+  }
   if (res === 'scout') {
     if (isTech) return deny();
     const month = todayET().slice(0, 7), countKey = 'scout_count_' + month;
@@ -2619,6 +2641,7 @@ async function metaSync(db, env, force) {
 
 // ---------- Scout: Google Places (official API) search for public business listings ----------
 const SCOUT_FREE = 1000;
+const PLACES_AC_FREE = 9000; // Google gives 10,000 address suggestions a month free; stop just under it.
 async function googleKey(db, env) {
   const row = await db.prepare("SELECT value FROM settings WHERE key = 'google_key'").first();
   if (!row) return null;

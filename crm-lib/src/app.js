@@ -77,6 +77,21 @@
     return '<label>Business<select name="business">' + opts(BIZ, cur || bizFor(trade)) + '</select></label>';
   }
   function bizTag(b) { return b ? '<span class="biz ' + (b.indexOf('Industrial') >= 0 ? 'iw' : 'co') + '">' + esc(b.replace('J&J ', '')) + '</span>' : ''; }
+  // Address suggestions from Google while typing in any address or service location box.
+  var addrTimer = null, addrN = 0;
+  document.addEventListener('input', function (e) {
+    var el = e.target;
+    if (!el || el.tagName !== 'INPUT' || (el.name !== 'address' && el.name !== 'location') || !el.form) return;
+    if (!el.getAttribute('list')) { addrN++; var dl = document.createElement('datalist'); dl.id = 'addrs' + addrN; el.parentNode.appendChild(dl); el.setAttribute('list', dl.id); el.setAttribute('autocomplete', 'off'); }
+    clearTimeout(addrTimer);
+    var q = el.value.trim(); if (q.length < 4) return;
+    addrTimer = setTimeout(function () {
+      api('places/suggest?q=' + encodeURIComponent(q)).then(function (d) {
+        var dl = document.getElementById(el.getAttribute('list')); if (!dl || el.value.trim() !== q) return;
+        dl.innerHTML = (d.list || []).map(function (t) { return '<option value="' + esc(t) + '">'; }).join('');
+      }).catch(function () {});
+    }, 450);
+  });
   function hookBizAuto(f) {
     var t = f.querySelector('[name=service]'), b = f.querySelector('[name=business]');
     if (t && b) t.addEventListener('change', function () { b.value = bizFor(t.value); });
@@ -1622,9 +1637,9 @@
   function scoutSettings() {
     if (ME.role !== 'owner') return Promise.resolve('');
     return api('scout').then(function (t) {
-      return '<section class="card"><h2>Google search (Scout)</h2>' + (t.connected ? '<p>Connected. ' + t.used + ' of ' + t.free + ' free searches used this month. Scout stops at the free limit, so it stays free.</p><button class="btn" id="gkoff">Disconnect Google</button>' :
+      return '<section class="card"><h2>Google Places</h2><p class="muted small">One Google key turns on three things: Scout business search on Add leads, address suggestions as you type, and real drive times on the Job tracker.</p>' + (t.connected ? '<p>Connected. ' + t.used + ' of ' + t.free + ' free Scout searches used this month. Each part stops at Google\'s free monthly amount, so it stays free.</p><button class="btn" id="gkoff">Disconnect Google</button>' :
         '<p class="muted small">Scout uses Google\'s official Places search. Google gives 1,000 searches a month free (each search brings back up to 20 businesses), then charges $35 per 1,000. Scout stops at 1,000.</p>' +
-        '<ol class="steps small"><li>Go to console.cloud.google.com and make a project called J&amp;J CRM.</li><li>Open <b>Billing</b> and link a payment method. Google needs one even for the free searches.</li><li>Open <b>APIs and services</b>, then <b>Library</b>, search for <b>Places API (New)</b> and tap <b>Enable</b>.</li><li>Open <b>Credentials</b>, tap <b>Create credentials</b>, then <b>API key</b>. Tap the key, set <b>API restrictions</b> to Places API (New) only, and save.</li><li>Copy the key and paste it below.</li></ol>') +
+        '<ol class="steps small"><li>Go to console.cloud.google.com and make a project called J&amp;J CRM.</li><li>Open <b>Billing</b> and link a payment method. Google needs one even for the free searches.</li><li>Open <b>APIs and services</b>, then <b>Library</b>, search for <b>Places API (New)</b> and tap <b>Enable</b>. Do the same for <b>Routes API</b>.</li><li>Open <b>Credentials</b>, tap <b>Create credentials</b>, then <b>API key</b>. Tap the key, set <b>API restrictions</b> to Places API (New) and Routes API, and save.</li><li>Copy the key and paste it below.</li></ol>') +
         '<form id="gkf" class="form"><label>Google API key<input name="key" type="password" maxlength="120" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'AIza...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace key' : 'Connect Google') + '</button></form></section>';
     }).catch(function () { return ''; });
   }
