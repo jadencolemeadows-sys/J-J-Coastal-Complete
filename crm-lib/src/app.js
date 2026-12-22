@@ -1486,12 +1486,18 @@
             '<select data-bkinv="' + i + '">' + opts(x.matches.map(function (v) { return [String(v.id), v.number + ' · ' + (v.contact_company || v.contact_name) + ' · ' + money(v.total)]; }), String(x.matches[0].id)) + '</select></div>' +
             '<div class="row-side"><button class="btn solid sm" data-bkok="' + i + '">Mark paid</button></div></div>';
         }).join('') + '</section>' : '') +
-        '<section class="card list"><h2>Recent activity</h2>' + (d.transactions.map(function (x) {
-          return '<div class="row"><div class="row-main"><b>' + esc(x.who || x.kind || 'Transaction') + '</b><span class="sub">' + esc([nice(x.date), x.account, x.status !== 'sent' ? x.status : '', x.matched ? 'Matched to an invoice' : ''].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt' + (x.amount > 0 ? ' pos' : '') + '">' + (x.amount > 0 ? '+' : '') + money(x.amount) + '</span></div></div>';
+        '<section class="card list"><h2>Recent activity</h2><p class="muted small">A deposit with no invoice (cash job, client transfer) can count toward revenue on the Money page. No money moves.</p>' + (d.transactions.map(function (x, i) {
+          return '<div class="row"><div class="row-main"><b>' + esc(x.who || x.kind || 'Transaction') + '</b><span class="sub">' + esc([nice(x.date), x.account, x.status !== 'sent' ? x.status : '', x.matched ? 'Matched to an invoice' : '', x.counted ? 'Counted as revenue' : ''].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt' + (x.amount > 0 ? ' pos' : '') + '">' + (x.amount > 0 ? '+' : '') + money(x.amount) + '</span>' +
+            (x.amount > 0 && !x.matched && x.status !== 'failed' && x.status !== 'cancelled' ? (x.counted ? '<button class="btn sm" data-bkrev="' + i + '">Undo revenue</button>' : '<select class="sm" data-bkbiz="' + i + '">' + opts(BIZ, BIZ[0]) + '</select><button class="btn sm" data-bkrev="' + i + '">Count as revenue</button>') : '') + '</div></div>';
         }).join('') || '<p class="muted">No recent activity.</p>') + '</section>' +
         '<section class="card"><button class="btn wide" id="mercoff">Disconnect Mercury</button></section>';
       document.getElementById('bkref').addEventListener('click', function () { bank().catch(fail); });
       document.getElementById('mercoff').addEventListener('click', function () { if (!confirm('Disconnect Mercury from the CRM?')) return; api('bank', { method: 'DELETE' }).then(bank).catch(fail); });
+      [].forEach.call(view.querySelectorAll('[data-bkrev]'), function (b) { b.addEventListener('click', function () {
+        var x = d.transactions[+b.getAttribute('data-bkrev')], undo = !!x.counted;
+        if (!undo && !confirm('Count the ' + money(x.amount) + ' deposit from ' + (x.who || 'unknown') + ' as ' + (b.getAttribute('data-biz') || 'J&J Coastal') + ' revenue for ' + nice(x.date.slice(0, 10)) + '? No money moves.')) return;
+        api('bank/revenue', { method: 'POST', body: { txn_id: x.id, amount: x.amount, who: x.who, date: x.date, business: view.querySelector('[data-bkbiz="' + b.getAttribute('data-bkrev') + '"]') ? view.querySelector('[data-bkbiz="' + b.getAttribute('data-bkrev') + '"]').value : '', undo: undo } }).then(function () { toast(undo ? 'Taken off revenue' : 'Counted as revenue'); return bank(); }).catch(fail);
+      }); });
       [].forEach.call(view.querySelectorAll('[data-bkok]'), function (b) { b.addEventListener('click', function () {
         var x = matches[+b.getAttribute('data-bkok')], inv = view.querySelector('[data-bkinv="' + b.getAttribute('data-bkok') + '"]').value;
         if (!confirm('Mark this invoice paid with the ' + money(x.amount) + ' deposit from ' + (x.who || 'unknown') + '?')) return;

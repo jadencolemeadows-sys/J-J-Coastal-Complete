@@ -130,3 +130,4 @@ CREATE TABLE IF NOT EXISTS push_subs (id INTEGER PRIMARY KEY, user_id INTEGER NO
 
 -- Emails that reach the CRM's own address (the jj-crm-mail Worker saves them; the CRM reads and files them, then drops the copy).
 CREATE TABLE IF NOT EXISTS mail_inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, mail_from TEXT, rcpt_to TEXT, raw TEXT, size INTEGER, cut INTEGER DEFAULT 0, received_at TEXT DEFAULT (datetime('now')), done_at TEXT, result TEXT, contact_id INTEGER);
+ALTER TABLE payments ADD COLUMN business TEXT;

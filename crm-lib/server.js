@@ -893,15 +893,28 @@ async function api(req, db, user, parts, url, env, context) {
       }
       txns.sort((p, q) => (p.date < q.date ? 1 : -1));
       const open = await db.prepare("SELECT i.id, i.number, i.total, i.due_date, c.name AS contact_name, c.company AS contact_company FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'sent'").all();
-      const done = await db.prepare("SELECT ext_id FROM payments WHERE ext_id LIKE 'mercury:%'").all();
-      const seen = new Set(done.results.map((x) => x.ext_id));
+      const done = await db.prepare("SELECT ext_id, status, invoice_id FROM payments WHERE ext_id LIKE 'mercury:%'").all();
+      const seen = new Set(done.results.filter((x) => x.status !== 'revenue').map((x) => x.ext_id));
+      const counted = new Set(done.results.filter((x) => x.status === 'revenue').map((x) => x.ext_id));
       const list = txns.slice(0, 80).map((x) => {
         const matches = x.amount > 0 && !seen.has('mercury:' + x.id) ? open.results.filter((v) => Math.abs(v.total - x.amount) < 0.01) : [];
-        return { ...x, matched: seen.has('mercury:' + x.id), matches };
+        return { ...x, matched: seen.has('mercury:' + x.id), counted: counted.has('mercury:' + x.id), matches: counted.has('mercury:' + x.id) ? [] : matches };
       });
       const inMonth = txns.filter((x) => x.amount > 0 && x.date.slice(0, 7) === todayET().slice(0, 7) && x.status !== 'failed' && x.status !== 'cancelled').reduce((s, x) => s + x.amount, 0);
       const outMonth = txns.filter((x) => x.amount < 0 && x.date.slice(0, 7) === todayET().slice(0, 7) && x.status !== 'failed' && x.status !== 'cancelled').reduce((s, x) => s - x.amount, 0);
       return json({ ok: true, connected: true, accounts, transactions: list, in_month: cents(inMonth), out_month: cents(outMonth), open_invoices: open.results });
+    }
+    // A deposit that is not tied to an invoice (cash job, transfer from a client) can still count as revenue
+    // on the Money page. This only writes a record in the CRM; it never moves money.
+    if (idStr === 'revenue' && m === 'POST') {
+      const tid = oneLine(body.txn_id, 80), amt = Number(body.amount);
+      if (!tid || !Number.isFinite(amt) || amt <= 0 || amt > 1e7) return json({ ok: false, error: 'Only money coming in can count as revenue.' }, 400);
+      const day = /^\d{4}-\d{2}-\d{2}/.test(String(body.date || '')) ? String(body.date).slice(0, 10) : todayET();
+      const biz = BUSINESSES.includes(body.business) ? body.business : BUSINESSES[0];
+      if (body.undo) { await db.prepare("DELETE FROM payments WHERE ext_id = ? AND status = 'revenue' AND invoice_id IS NULL").bind('mercury:' + tid).run(); return json({ ok: true }); }
+      const r = await db.prepare("INSERT OR IGNORE INTO payments (source, amount, sender, paid_on, memo, ext_id, status, business) VALUES ('Mercury', ?, ?, ?, 'Counted as revenue from the Bank page', ?, 'revenue', ?)")
+        .bind(cents(amt), orNull(oneLine(body.who, 120)), day, 'mercury:' + tid, biz).run();
+      return json({ ok: true, added: r.meta.changes });
     }
     if (idStr === 'match' && m === 'POST') {
       const inv = await db.prepare("SELECT id, number, contact_id, job_id, total FROM invoices WHERE id = ? AND status = 'sent'").bind(Number(body.invoice_id) || 0).first();
@@ -1012,7 +1025,7 @@ async function api(req, db, user, parts, url, env, context) {
     const today = todayET();
     const start = addDays(today.slice(0, 7) + '-01', -335).slice(0, 7) + '-01';
     const [rev, costs, exps, unbilled] = await db.batch([
-      db.prepare("SELECT substr(paid_at,1,7) AS month, business, SUM(subtotal) AS rev, SUM(tax) AS tax, COUNT(*) AS n FROM invoices WHERE status = 'paid' AND paid_at >= ? GROUP BY month, business").bind(start),
+      db.prepare("SELECT substr(paid_at,1,7) AS month, business, SUM(subtotal) AS rev, SUM(tax) AS tax, COUNT(*) AS n FROM invoices WHERE status = 'paid' AND paid_at >= ?1 GROUP BY month, business UNION ALL SELECT substr(paid_on,1,7) AS month, business, SUM(amount) AS rev, 0 AS tax, COUNT(*) AS n FROM payments WHERE status = 'revenue' AND invoice_id IS NULL AND paid_on >= ?1 GROUP BY month, business").bind(start),
       db.prepare("SELECT substr(c.created_at,1,7) AS month, j.business, c.kind, SUM(c.amount) AS amt FROM job_costs c JOIN jobs j ON j.id = c.job_id WHERE c.created_at >= ? GROUP BY month, j.business, c.kind").bind(start),
       db.prepare("SELECT substr(spent_on,1,7) AS month, business, category, SUM(amount) AS amt FROM expenses WHERE spent_on >= ? GROUP BY month, business, category").bind(start),
       db.prepare("SELECT COALESCE(SUM(total),0) AS owed, COUNT(*) AS n FROM invoices WHERE status = 'sent'"),
