@@ -975,22 +975,33 @@ async function api(req, db, user, parts, url, env, context) {
       const cats = (Array.isArray(body.categories) ? body.categories : []).filter((k) => SCAN_CATS[k]).slice(0, 4);
       const words = oneLine(body.words, 60).replace(/[^\w &'-]/g, '');
       if (!fips || (!cats.length && words.length < 3)) return json({ ok: false, error: 'Pick a county and what to look for.' }, 400);
-      const topo = await usAtlas();
-      if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 502);
-      const county = countyRings(topo, fips);
-      if (!county) return json({ ok: false, error: 'That county was not found.' }, 404);
+      // County outline: read the saved one (fast). Only a county never seen before loads the US map, once.
+      let county = null;
+      if (env && env.ASSETS) { try { const a = await env.ASSETS.fetch(new Request(url.origin + '/assets/crm/geo/' + fips + '.json')); if (a.ok) county = await a.json(); } catch {} }
+      if (!county) { const row = await db.prepare('SELECT name, bbox, rings FROM geo_counties WHERE fips = ?').bind(fips).first().catch(() => null); if (row) county = { name: row.name, bbox: JSON.parse(row.bbox), rings: JSON.parse(row.rings) }; }
+      if (!county) {
+        const topo = await usAtlas();
+        if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 502);
+        county = countyRings(topo, fips);
+        if (!county) return json({ ok: false, error: 'That county was not found.' }, 404);
+        await db.prepare('INSERT OR IGNORE INTO geo_counties (fips, name, bbox, rings) VALUES (?, ?, ?, ?)').bind(fips, county.name, JSON.stringify(county.bbox), JSON.stringify(county.rings)).run().catch(() => {});
+      }
       const [w, s, e, n] = county.bbox;
       const bb = `(${s.toFixed(4)},${w.toFixed(4)},${n.toFixed(4)},${e.toFixed(4)})`;
       const parts = [];
       for (const k of cats) for (const q of SCAN_CATS[k].q) parts.push(`${q}["name"]${bb};`);
       if (words.length >= 3) parts.push(`nwr["name"~"${words.replace(/["\\]/g, '')}",i]${bb};`);
       const ql = `[out:json][timeout:50];(${parts.join('')});out center tags 600;`;
-      let data;
-      try {
-        const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'JJ-CRM/1.0 (small business CRM)' }, body: 'data=' + encodeURIComponent(ql) });
-        if (!r.ok) return json({ ok: false, error: r.status === 429 ? 'The map data service is busy. Wait a minute and try again.' : 'The map data service did not answer. Try again in a minute.' }, 502);
-        data = await r.json();
-      } catch { return json({ ok: false, error: 'The map data service did not answer. Try again in a minute.' }, 502); }
+      // OpenStreetMap's free Overpass servers: try the main one, then a mirror if it is busy or down.
+      let data = null, lastErr = '';
+      for (const host of OVERPASS) {
+        try {
+          const r = await fetch(host, { method: 'POST', signal: AbortSignal.timeout(55000), headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'JJ-CRM/1.0 (small business CRM; crm.jjcoastalcomplete.pro)' }, body: 'data=' + encodeURIComponent(ql) });
+          if (r.ok) { data = await r.json(); break; }
+          lastErr = r.status === 429 ? 'busy' : 'status ' + r.status;
+        } catch (e) { lastErr = e && e.name === 'TimeoutError' ? 'took too long' : 'no answer'; }
+      }
+      if (!data) return json({ ok: false, error: lastErr === 'busy' ? 'The map data servers are busy. Wait a minute and try again.' : lastErr === 'took too long' ? 'That search was too big for the map data servers. Pick fewer kinds of business, or a smaller county.' : 'The map data servers did not answer (' + lastErr + '). Try again in a minute.' }, 502);
       const seen = new Set(), results = [];
       const catOf = (tags) => { for (const k of cats) if (SCAN_CATS[k].match(tags)) return SCAN_CATS[k].label; return words ? 'Name has "' + words + '"' : ''; };
       for (const el of data.elements || []) {
@@ -2289,6 +2300,7 @@ async function mercury(token, path) {
   } catch { return { ok: false, status: 0 }; }
 }
 // US county shapes: US Census data via the us-atlas package (public domain).
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
 async function usAtlas() {
   try {
     const r = await fetch('https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json', { cf: { cacheTtl: 604800, cacheEverything: true } });
