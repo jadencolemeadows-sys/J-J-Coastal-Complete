@@ -2,13 +2,14 @@
 // Runs as a Cloudflare Pages Function on /crm/*. Data lives in the D1 database bound as DB.
 // Nothing under /crm/ is public: every page and API call needs a signed-in session,
 // except the sign-in page, the first-time setup page and the tiny files they load.
-import { APP_JS, APP_CSS, LOGIN_JS } from './ui.js';
+import { APP_JS, APP_CSS, LOGIN_JS, APP_VER } from './ui.js';
 import { todayET, saveLead, leadFromForm } from './leads.js';
 import { ensureAutomations, queueText, queueDayBefore } from './texts.js';
 import { IMPORT_BLOB } from './import-intro.js';
 import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
 import { processInbox, mailStatus } from './mailin.js';
+import { proApi, reconcile, reconcileStmts, runAgreements, calendarFeed } from './pro.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -24,6 +25,8 @@ const SEC_HEADERS = {
 const withSec = (headers = {}) => ({ ...SEC_HEADERS, ...headers });
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: withSec({ 'Content-Type': 'application/json', ...extra }) });
 const text = (body, type, status = 200) => new Response(body, { status, headers: withSec({ 'Content-Type': type }) });
+// App files: when the page asks for this exact version (?v=), the phone keeps it for a year and never downloads it again until it changes.
+const asset = (body, type, url) => new Response(body, { headers: withSec({ 'Content-Type': type, 'Cache-Control': url.searchParams.get('v') === APP_VER ? 'private, max-age=31536000, immutable' : 'no-cache, private' }) });
 const redirect = (to) => new Response(null, { status: 302, headers: withSec({ Location: to }) });
 
 const enc = new TextEncoder();
@@ -106,7 +109,7 @@ const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', '
 
 // ---------- page shells ----------
 const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">';
-const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#ffffff"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
+const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="robots" content="noindex, nofollow"><meta name="theme-color" content="#ffffff"><title>${title}</title>${FONTS}<link rel="stylesheet" href="/crm/app.css?v=${APP_VER}"><link rel="manifest" href="/crm/manifest.webmanifest"><link rel="icon" href="/assets/crm/favicon-32.png"><link rel="apple-touch-icon" href="/assets/crm/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="apple-mobile-web-app-title" content="J&amp;J CRM"></head>`;
 
 const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : mode === 'reset' ? 'Reset your password' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
 <div class="brand"><span>J&amp;J</span> CRM</div>
@@ -131,15 +134,17 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <button type="submit" class="btn solid wide">Sign in</button></form>
 <p class="muted small"><a href="/crm/reset">Forgot your password? Use a reset code</a></p>
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
-<p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
+<p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js?v=${APP_VER}"></script></body></html>`;
 
 const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Job tracker</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
-const APP_HTML = `${head('J&J CRM')}<body><div id="app">
+const attr = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+// The app page carries who is signed in and the pipeline names, so the first screen needs no extra round trips.
+const APP_HTML = (boot) => `${head('J&J CRM')}<body data-boot="${attr(JSON.stringify(boot || {}))}"><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
 <div class="scrim" id="scrim"></div>
 <nav class="subtabs" id="subtabs" hidden></nav><main id="view"><p class="muted pad">Loading...</p></main><button class="brainfab" id="brainfab" aria-label="Ask Jarvis">Ask Jarvis</button></div>
-<script src="/crm/app.js"></script></body></html>`;
+<script src="/crm/app.js?v=${APP_VER}"></script></body></html>`;
 
 const MANIFEST = JSON.stringify({
   name: 'J&J CRM', short_name: 'J&J CRM', description: 'Private CRM for J&J Coastal Complete: leads, customers, jobs and follow-ups.', id: '/crm/', start_url: '/crm/', scope: '/crm/', display: 'standalone', orientation: 'any',
@@ -312,6 +317,9 @@ async function api(req, db, user, parts, url, env, context) {
   const techJob = async (jid) => !!(await db.prepare('SELECT id FROM jobs WHERE id = ? AND assigned_to = ?').bind(jid, user.id).first());
   const techContact = async (cid) => !!(await db.prepare('SELECT id FROM jobs WHERE contact_id = ? AND assigned_to = ?').bind(cid, user.id).first());
 
+  const pro = await proApi({ req, db, user, parts, url, body, isTech, isOwner, h: { json, oneLine, clip, isDate, addDays, todayET, BUSINESSES, JOB_COLS } });
+  if (pro) return pro;
+
   if (res === 'me' && m === 'GET') return json({ ok: true, user: { id: user.id, username: user.username, name: user.name, role } });
 
   if (res === 'logout' && m === 'POST') {
@@ -326,21 +334,23 @@ async function api(req, db, user, parts, url, env, context) {
   if (res === 'dashboard' && m === 'GET') {
     if (context && context.waitUntil) context.waitUntil(metaSync(db, env, false).catch(() => {}));
     const today = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET();
-    await queueDayBefore(db, today).catch(() => {});
+    if (context && context.waitUntil) context.waitUntil(Promise.all([queueDayBefore(db, today).catch(() => {}), reconcile(db).catch(() => {}), runAgreements(db, today, addDays).catch(() => {})])); else await queueDayBefore(db, today).catch(() => {});
     const biz = bizParam(url);
-    const [fc, fj, nl, up, money, counts] = await db.batch([
+    // Every list on the home screen in one trip to the database.
+    const [fc, fj, nl, up, money, counts, texts, rv, odr, dnr, tk] = await db.batch([
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?2 IS NULL OR business = ?2) AND follow_up IS NOT NULL AND follow_up <= ?1 AND NOT (kind = 'lead' AND status IN ${OFF_PIPE}) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today, biz),
       db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.follow_up IS NOT NULL AND j.follow_up <= ?1 AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today, biz),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?1 IS NULL OR business = ?1) AND kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`).bind(biz),
       db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.scheduled_for >= ?1 AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for, j.start_time LIMIT 50`).bind(today, biz),
       db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?1,1,7) THEN amount END),0) AS paid_month FROM jobs WHERE (?2 IS NULL OR business = ?2)").bind(today, biz),
       db.prepare(`SELECT COUNT(CASE WHEN kind='lead' AND status NOT IN ${OFF_PIPE} THEN 1 END) AS open_leads, COUNT(CASE WHEN status='outreach' THEN 1 END) AS outreach, COUNT(CASE WHEN kind='customer' THEN 1 END) AS customers FROM contacts WHERE (?1 IS NULL OR business = ?1)`).bind(biz),
+      db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today),
+      db.prepare("SELECT c.id, c.name, c.company, c.phone, c.email, c.business, MAX(i.paid_at) AS paid_at FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.paid_at >= datetime('now','-21 days') AND c.review_asked_at IS NULL AND (?1 IS NULL OR c.business = ?1) GROUP BY c.id ORDER BY paid_at DESC LIMIT 10").bind(biz),
+      db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM invoices WHERE status = 'sent' AND due_date < ?1 AND (?2 IS NULL OR business = ?2)").bind(today, biz),
+      db.prepare("SELECT COUNT(*) AS n FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND (?1 IS NULL OR j.business = ?1) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void')").bind(biz),
+      db.prepare("SELECT t.id, t.title, t.due_date, t.contact_id, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.done_at IS NULL ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id LIMIT 50"),
     ]);
-    const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
-    const rv = await db.prepare("SELECT c.id, c.name, c.company, c.phone, c.email, c.business, MAX(i.paid_at) AS paid_at FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.paid_at >= datetime('now','-21 days') AND c.review_asked_at IS NULL AND (?1 IS NULL OR c.business = ?1) GROUP BY c.id ORDER BY paid_at DESC LIMIT 10").bind(biz).all();
-    const od = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM invoices WHERE status = 'sent' AND due_date < ?1 AND (?2 IS NULL OR business = ?2)").bind(today, biz).first();
-    const dn = await db.prepare("SELECT COUNT(*) AS n FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND (?1 IS NULL OR j.business = ?1) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void')").bind(biz).first();
-    const tk = await db.prepare("SELECT t.id, t.title, t.due_date, t.contact_id, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.done_at IS NULL ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id LIMIT 50").all();
+    const od = odr.results[0], dn = dnr.results[0];
     return json({ ok: true, today, tasks: tk.results, reviews_due: rv.results, overdue: od, done_unbilled: dn.n, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
   }
 
@@ -1490,12 +1500,14 @@ async function api(req, db, user, parts, url, env, context) {
     const from = url.searchParams.get('from'), to = url.searchParams.get('to');
     if (!isDate(from) || !isDate(to)) return json({ ok: false, error: 'Bad request' }, 400);
     const biz = bizParam(url);
-    const [jobs, fus] = await db.batch([
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ?1 AND ?2 AND j.status <> 'lost' AND (?3 IS NULL OR j.business = ?3) ORDER BY j.scheduled_for, j.start_time`).bind(from, to, biz),
+    const rec = reconcileStmts(db);
+    const [, , , jobs, fus, loose] = await db.batch([...rec,
+      db.prepare(`SELECT ${JOB_COLS}, (SELECT SUM(total) FROM invoices i WHERE i.job_id = j.id AND i.status = 'paid') AS paid_total, (SELECT group_concat(number, ', ') FROM invoices i WHERE i.job_id = j.id AND i.status = 'paid') AS paid_nums FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ?1 AND ?2 AND j.status <> 'lost' AND (?3 IS NULL OR j.business = ?3) ORDER BY j.scheduled_for, j.start_time`).bind(from, to, biz),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up BETWEEN ?1 AND ?2 AND status NOT IN ('outreach','lost') AND (?3 IS NULL OR business = ?3) ORDER BY follow_up`).bind(from, to, biz),
+      db.prepare("SELECT i.id, i.number, i.total, date(i.paid_at, '-5 hours') AS day, c.id AS contact_id, c.name AS contact_name, c.business FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.job_id IS NULL AND i.paid_at IS NOT NULL AND date(i.paid_at, '-5 hours') BETWEEN ?1 AND ?2 AND (?3 IS NULL OR i.business = ?3)").bind(from, to, biz),
     ]);
     const uns = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for IS NULL AND j.status IN ('scheduled','in_progress') AND (?1 IS NULL OR j.business = ?1) ORDER BY j.id DESC LIMIT 30`).bind(biz).all();
-    return json({ ok: true, jobs: jobs.results, follow_ups: fus.results, unscheduled: uns.results });
+    return json({ ok: true, jobs: jobs.results, follow_ups: fus.results, unscheduled: uns.results, paid: loose.results });
   }
 
   if (res === 'contacts' && idStr === 'import' && m === 'POST') {
@@ -1598,20 +1610,22 @@ async function api(req, db, user, parts, url, env, context) {
       return json({ ok: true, id: newId });
     }
     if (id && !sub && m === 'GET') {
-      const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(id).first();
-      if (!c) return json({ ok: false, error: 'Not found' }, 404);
-      const [jobs, notes] = await db.batch([
+      // The whole record in one trip to the database.
+      const [cr, jobs, notes, qr, pt, lp] = await db.batch([
+        db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(id),
         db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.contact_id = ? ORDER BY j.id DESC`).bind(id),
         db.prepare('SELECT n.id, n.job_id, n.kind, n.body, n.author, n.created_at, j.title AS job_title FROM notes n LEFT JOIN jobs j ON j.id = n.job_id WHERE n.contact_id = ? ORDER BY n.id DESC LIMIT 300').bind(id),
+        db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.contact_id = ? ORDER BY q.id DESC LIMIT 50`).bind(id),
+        db.prepare('SELECT portal_token FROM contacts WHERE id = ?').bind(id),
+        db.prepare('SELECT id, caption, created_at FROM lead_photos WHERE contact_id = ? ORDER BY id DESC LIMIT 40').bind(id),
       ]);
+      const c = cr.results[0];
+      if (!c) return json({ ok: false, error: 'Not found' }, 404);
       let quotes = [], portal = null;
       if (!isTech) {
-        const qr = await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.contact_id = ? ORDER BY q.id DESC LIMIT 50`).bind(id).all();
         quotes = qr.results.map(quoteOut).map((x) => ({ id: x.id, number: x.number, status: x.status, low: x.low, high: x.high, total: x.total, job_id: x.job_id }));
-        const pt = await db.prepare('SELECT portal_token FROM contacts WHERE id = ?').bind(id).first();
-        portal = pt && pt.portal_token;
+        portal = pt.results[0] && pt.results[0].portal_token;
       }
-      const lp = await db.prepare('SELECT id, caption, created_at FROM lead_photos WHERE contact_id = ? ORDER BY id DESC LIMIT 40').bind(id).all();
       return json({ ok: true, contact: c, jobs: jobs.results, notes: dedupeEmails(notes.results), quotes, portal, photos: lp.results });
     }
     if (id && !sub && m === 'PUT') {
@@ -1808,18 +1822,19 @@ async function api(req, db, user, parts, url, env, context) {
       }
     }
     if (id && m === 'GET') {
-      const j = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(id).first();
-      if (!j) return json({ ok: false, error: 'Not found' }, 404);
-      const [notes, invs] = await db.batch([
+      // The whole job in one trip to the database.
+      const [jr, notes, invs, costs, times, mine, qr] = await db.batch([
+        db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(id),
         db.prepare('SELECT id, body, author, created_at FROM notes WHERE job_id = ? ORDER BY id DESC').bind(id),
         db.prepare('SELECT id, number, status, total, due_date FROM invoices WHERE job_id = ? ORDER BY id DESC').bind(id),
-      ]);
-      const [costs, times, mine] = await db.batch([
         db.prepare('SELECT k.id, k.kind, k.description, k.amount, k.created_at, u.name AS by_name FROM job_costs k LEFT JOIN users u ON u.id = k.created_by WHERE k.job_id = ? ORDER BY k.id').bind(id),
         db.prepare("SELECT t.user_id, u.name AS user_name, SUM(COALESCE(t.minutes, CAST(ROUND((julianday('now') - julianday(t.started_at)) * 1440) AS INTEGER))) AS minutes, COUNT(*) AS visits, MAX(CASE WHEN t.ended_at IS NULL THEN t.started_at END) AS running_since FROM time_entries t JOIN users u ON u.id = t.user_id WHERE t.job_id = ? GROUP BY t.user_id").bind(id),
         db.prepare('SELECT job_id, started_at FROM time_entries WHERE user_id = ? AND ended_at IS NULL').bind(user.id),
+        db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.job_id = ? ORDER BY q.id DESC`).bind(id),
       ]);
-      const qs = isTech ? { results: [] } : await db.prepare(`SELECT ${QUOTE_COLS} FROM quotes q JOIN contacts c ON c.id = q.contact_id LEFT JOIN jobs j ON j.id = q.job_id WHERE q.job_id = ? ORDER BY q.id DESC`).bind(id).all();
+      const j = jr.results[0];
+      if (!j) return json({ ok: false, error: 'Not found' }, 404);
+      const qs = isTech ? { results: [] } : qr;
       return json({ ok: true, job: j, notes: notes.results, invoices: invs.results, costs: costs.results, time: times.results, my_timer: mine.results[0] || null, quotes: qs.results.map(quoteOut).map((x) => ({ id: x.id, number: x.number, status: x.status, low: x.low, high: x.high, total: x.total })) });
     }
     if (id && sub === 'text' && m === 'POST') {
@@ -2517,8 +2532,8 @@ export async function handle(context) {
   if (path === '/login' && req.method === 'GET') return text(LOGIN_HTML('login'), 'text/html; charset=utf-8');
   if (path === '/setup' && req.method === 'GET') return text(LOGIN_HTML('setup'), 'text/html; charset=utf-8');
   if (path === '/reset' && req.method === 'GET') return text(LOGIN_HTML('reset'), 'text/html; charset=utf-8');
-  if (path === '/login.js') return text(LOGIN_JS, 'text/javascript; charset=utf-8');
-  if (path === '/app.css') return text(APP_CSS, 'text/css; charset=utf-8');
+  if (path === '/login.js') return asset(LOGIN_JS, 'text/javascript; charset=utf-8', url);
+  if (path === '/app.css') return asset(APP_CSS, 'text/css; charset=utf-8', url);
   if (path === '/manifest.webmanifest') return text(MANIFEST, 'application/manifest+json');
   if (path === '/sw.js') return new Response(SW_JS, { headers: withSec({ 'Content-Type': 'text/javascript; charset=utf-8', 'Service-Worker-Allowed': '/crm/' }) });
   // Customer invoice page: only reachable with the invoice's long random link, and only once it has been sent.
@@ -2531,6 +2546,13 @@ export async function handle(context) {
   if (pm && req.method === 'GET' && !pm[2]) return portalPage(db, pm[1]);
   if (pm && req.method === 'POST' && pm[2]) return portalRequest(req, db, pm[1]);
 
+  // Calendar feed for Google Calendar: only with the long secret link the owner turns on in Calendar.
+  const cm = /^\/cal\/([0-9a-f]{40})\.ics$/.exec(path);
+  if (cm && req.method === 'GET') {
+    const ics = await calendarFeed(db, cm[1], url.host, addDays, todayET).catch(() => null);
+    if (!ics) return text('Not found', 'text/plain', 404);
+    return new Response(ics, { headers: withSec({ 'Content-Type': 'text/calendar; charset=utf-8', 'Cache-Control': 'private, max-age=300' }) });
+  }
   // Website forms on the live J&J site forward each request here, so it lands in the CRM as a lead.
   if (path === '/intake' && req.method === 'POST') return intake(req, db, env);
   if (path === '/stripe/webhook' && req.method === 'POST') return stripeWebhook(req, db, env);
@@ -2551,8 +2573,12 @@ export async function handle(context) {
   const user = await currentUser(req, db);
   if (!user) return isApi ? json({ ok: false, error: 'signed_out' }, 401) : redirect('/crm/login');
 
-  if (path === '' || path === '/index.html') return text(APP_HTML, 'text/html; charset=utf-8');
-  if (path === '/app.js') return text(APP_JS, 'text/javascript; charset=utf-8');
+  if (path === '' || path === '/index.html') {
+    const role = ROLES.includes(user.role) ? user.role : 'tech';
+    const stages = await pipeStages(db, null).catch(() => null);
+    return text(APP_HTML({ v: APP_VER, user: { id: user.id, username: user.username, name: user.name, role }, stages }), 'text/html; charset=utf-8');
+  }
+  if (path === '/app.js') return asset(APP_JS, 'text/javascript; charset=utf-8', url);
   if (isApi) {
     try { return await api(req, db, user, path.slice(5).split('/'), url, env, context); }
     catch (e) { console.log('crm api error', e && e.message); return json({ ok: false, error: 'Something went wrong. Try again.' }, 500); }
@@ -3013,8 +3039,8 @@ function notifyOffice(db, env, msg) {
   return pushTo(db, env, "SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.id = (SELECT MIN(id) FROM users) OR u.role <> 'tech'", [], msg);
 }
 const SW_JS = `// J&J CRM service worker: opens when offline, and shows phone alerts.
-const C = 'jjcrm-v2';
-const SHELL = ['/crm/app.css', '/assets/crm/icon-192.png', '/assets/crm/apple-touch-icon.png'];
+const C = 'jjcrm-v3';
+const SHELL = ['/assets/crm/favicon-32.png', '/assets/crm/icon-192.png', '/assets/crm/apple-touch-icon.png'];
 const OFFLINE = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>J&J CRM</title><body style="font:16px system-ui;padding:2rem;color:#1f2328"><h1 style="font-size:1.3rem">You are offline</h1><p>The CRM needs a signal to load your leads and jobs. It opens again as soon as you are back online.</p><button onclick="location.reload()" style="padding:.7rem 1.2rem;border-radius:8px;border:0;background:#0b5f6b;color:#fff;font-size:1rem">Try again</button></body>';
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(SHELL)).catch(() => {})); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== C).map((k) => caches.delete(k)))).then(() => self.clients.claim())); });
@@ -3023,6 +3049,11 @@ self.addEventListener('fetch', (e) => {
   if (r.method !== 'GET' || u.origin !== location.origin || u.pathname.startsWith('/crm/api/')) return;
   // Page loads go straight to the network (sign-in redirects stay with the browser); only with no signal do we answer.
   if (r.mode === 'navigate') { if (self.navigator && self.navigator.onLine === false) e.respondWith(new Response(OFFLINE, { headers: { 'Content-Type': 'text/html; charset=utf-8' } })); return; }
+  // App files with a version in the address never change: answer from the phone's copy at once.
+  if (u.search.indexOf('v=') >= 0 && (u.pathname === '/crm/app.js' || u.pathname === '/crm/app.css' || u.pathname === '/crm/login.js')) {
+    e.respondWith(caches.open(C).then((c) => c.match(r).then((hit) => hit || fetch(r).then((res) => { if (res.ok && !res.redirected) c.put(r, res.clone()); return res; }))));
+    return;
+  }
   if (u.pathname === '/crm/app.js' || u.pathname === '/crm/app.css' || u.pathname.startsWith('/assets/crm/')) {
     e.respondWith(fetch(r).then((res) => { if (res.ok && !res.redirected) { const cp = res.clone(); caches.open(C).then((c) => c.put(r, cp)); } return res; }).catch(() => caches.match(r)));
   }

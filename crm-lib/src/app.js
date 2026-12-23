@@ -96,15 +96,51 @@
     var t = f.querySelector('[name=service]'), b = f.querySelector('[name=business]');
     if (t && b) t.addEventListener('change', function () { b.value = bizFor(t.value); });
   }
-  function api(path, opts) {
-    opts = opts || {};
-    if ((!opts.method || opts.method === 'GET') && curBiz() && /^(contacts\?|jobs\?|dashboard|emails|pipeline|calls|calendar)/.test(path)) path += (path.indexOf('?') >= 0 ? '&' : '?') + 'business=' + encodeURIComponent(curBiz());
-    var init = { method: opts.method || 'GET', credentials: 'same-origin', headers: { 'X-CRM': '1' } };
-    if (opts.body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+  // Speed: screens you opened in the last 10 minutes show at once from memory while a fresh copy loads
+  // in the background; if anything changed, the screen quietly redraws (never while you are typing).
+  // Any save clears the memory so the next screen is always up to date.
+  var CACHE = {}, CACHE_N = 0, routePaths = {}, softTimer = null;
+  var NOCACHE = /^(places|brain|tracker|location|messages|scan|team-map|media|bank|stripe|meta|transcribe|push|me$|calfeed|users)/;
+  function net(path, init) {
     return fetch('/crm/api/' + path, init).then(function (r) {
       if (r.status === 401) { location.replace('/crm/login'); throw new Error('signed out'); }
       return r.json().catch(function () { return { ok: false, error: 'Something went wrong.' }; });
     }).then(function (j) { if (!j.ok) throw new Error(j.error || 'Something went wrong.'); return j; });
+  }
+  function copy(j) { return JSON.parse(JSON.stringify(j)); }
+  function softRefresh(path) {
+    if (!routePaths[path]) return;
+    clearTimeout(softTimer);
+    softTimer = setTimeout(function () {
+      var a = document.activeElement;
+      if (a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+      if (view.querySelector('form.dirty')) return;
+      route(null, true);
+    }, 120);
+  }
+  document.addEventListener('input', function (e) { var f = e.target && e.target.form; if (f) f.classList.add('dirty'); });
+  function api(path, opts) {
+    opts = opts || {};
+    var isGet = !opts.method || opts.method === 'GET';
+    if (isGet && curBiz() && /^(contacts\?|jobs\?|dashboard|emails|pipeline|calls|calendar|dispatch)/.test(path)) path += (path.indexOf('?') >= 0 ? '&' : '?') + 'business=' + encodeURIComponent(curBiz());
+    var init = { method: opts.method || 'GET', credentials: 'same-origin', headers: { 'X-CRM': '1' } };
+    if (opts.body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(opts.body); }
+    if (!isGet) return net(path, init).then(function (j) { CACHE = {}; return j; }, function (e) { CACHE = {}; throw e; });
+    if (NOCACHE.test(path) || opts.fresh) return net(path, init);
+    routePaths[path] = 1;
+    var hit = CACHE[path], now = Date.now();
+    if (hit && hit.data && now - hit.t < 600000) {
+      if (now - hit.t > 15000 && !hit.p) {
+        hit.p = net(path, init).then(function (j) { var js = JSON.stringify(j), same = js === hit.json; hit.data = j; hit.json = js; hit.t = Date.now(); hit.p = null; if (!same) softRefresh(path); }).catch(function () { hit.p = null; });
+      }
+      return Promise.resolve(copy(hit.data));
+    }
+    if (hit && hit.p) return hit.p.then(copy);
+    if (++CACHE_N > 80) { CACHE = {}; CACHE_N = 0; }
+    var p = net(path, init).then(function (j) { CACHE[path] = { data: j, json: JSON.stringify(j), t: Date.now() }; return j; });
+    CACHE[path] = { p: p, t: 0 };
+    p.catch(function () { if (CACHE[path] && !CACHE[path].data) delete CACHE[path]; });
+    return p.then(copy);
   }
   function toast(msg, bad, ms) {
     var t = document.createElement('div'); t.className = 'toast' + (bad ? ' bad' : ''); t.textContent = msg;
@@ -122,8 +158,8 @@
   var GROUPS = [
     ['pipeline', [['pipeline', 'Pipeline', '#/pipeline'], ['calls', 'Call list', '#/calls']]],
     ['contacts', [['leads', 'Leads', '#/leads'], ['customers', 'Customers', '#/customers'], ['all', 'Everyone', '#/all']]],
-    ['jobs', [['jobs', 'Jobs', '#/jobs'], ['quotes', 'Quotes', '#/quotes']]],
-    ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports']]],
+    ['jobs', [['jobs', 'Jobs', '#/jobs'], ['quotes', 'Quotes', '#/quotes'], ['plans', 'Plans', '#/plans'], ['dispatch', 'Dispatch', '#/dispatch']]],
+    ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports'], ['pricebook', 'Price book', '#/pricebook']]],
     ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails']]],
     ['marketing', [['addleads', 'Find leads', '#/addleads'], ['ads', 'Facebook ads', '#/ads']]],
     ['team', [['tracker', 'Job tracker', '#/tracker'], ['time', 'Timesheets', '#/time'], ['map', 'Map and GPS', '#/map']]]
@@ -310,7 +346,7 @@
         (d.photos && d.photos.length ? '<section class="card"><h2>Photos they sent</h2><div class="phgrid">' + d.photos.map(function (x) {
           return '<figure class="ph"><a href="/crm/api/leadphoto/' + x.id + '" target="_blank" rel="noopener"><img loading="lazy" src="/crm/api/leadphoto/' + x.id + '" alt="Photo from their request"></a><figcaption>' + esc(['From their request', when(x.created_at)].join(' · ')) + '</figcaption></figure>';
         }).join('') + '</div></section>' : '') +
-        '<section class="card"><div class="bar"><h2>Jobs and quotes</h2><a class="btn solid sm" href="#/newjob/' + c.id + '">+ New job or quote</a></div>' +
+        '<section class="card"><div class="bar"><h2>Jobs and quotes</h2><span class="acts"><a class="btn sm" href="#/plan/new/' + c.id + '">+ Plan</a><a class="btn solid sm" href="#/newjob/' + c.id + '">+ New job or quote</a></span></div>' +
         (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs yet.</p>') + '</section>' +
         (d.quotes ? '<section class="card"><div class="bar"><h2>Quotes</h2><button class="btn sm" id="mkq">+ New quote</button></div>' + (d.quotes.map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('') || '<p class="muted">No quotes yet.</p>') + '</section>' +
           '<section class="card"><h2>Their customer page</h2><p class="muted small">One private link where ' + esc(String(c.name).split(' ')[0]) + ' sees their quotes, visits and invoices, approves quotes and asks for new work. Requests land here in Notes with a follow-up for today.</p>' +
@@ -779,8 +815,10 @@
     return api('calendar?from=' + ymd(start) + '&to=' + ymd(end)).then(function (d) {
       var byDay = {};
       function add(day, item) { (byDay[day] = byDay[day] || []).push(item); }
-      d.jobs.forEach(function (j) { add(j.scheduled_for, { t: j.start_time || '99', html: '<a class="ev js-' + esc(j.status) + '" draggable="true" data-jid="' + j.id + '" href="#/job/' + j.id + '">' + (j.start_time ? esc(time12(j.start_time)) + ' ' : '') + esc(j.title) + '</a>',
+      d.jobs.forEach(function (j) { var pd = j.status === 'paid' ? 'Paid ' + money(j.paid_total || j.amount) + ': ' : ''; add(j.scheduled_for, { t: j.start_time || '99', html: '<a class="ev js-' + esc(j.status) + '" draggable="true" data-jid="' + j.id + '" href="#/job/' + j.id + '">' + esc(pd) + (j.start_time && !pd ? esc(time12(j.start_time)) + ' ' : '') + esc(j.title) + '</a>',
         line: '<a class="row" href="#/job/' + j.id + '"><div class="row-main"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b><span class="sub">' + esc([j.contact_name, jobLoc(j)].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(j.business) + '<span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span>' + (j.amount != null ? '<span class="amt">' + money(j.amount) + '</span>' : '') + '</div></a>' }); });
+      (d.paid || []).forEach(function (i) { add(i.day, { t: '97', html: '<a class="ev js-paid" href="#/invoice/' + i.id + '">Paid ' + esc(money(i.total)) + ': ' + esc(i.contact_name) + '</a>',
+        line: '<a class="row" href="#/invoice/' + i.id + '"><div class="row-main"><b>Paid ' + esc(money(i.total)) + ': ' + esc(i.contact_name) + '</b><span class="sub">Invoice ' + esc(i.number) + '</span></div><div class="row-side">' + bizTag(i.business) + '<span class="pill js-paid">Paid</span></div></a>' }); });
       d.follow_ups.forEach(function (c) { add(c.follow_up, { t: '98', html: '<a class="ev fu" href="#/contact/' + c.id + '">Follow up: ' + esc(c.name) + '</a>',
         line: '<a class="row" href="#/contact/' + c.id + '"><div class="row-main"><b>Follow up: ' + esc(c.name) + '</b><span class="sub">' + esc([c.company && c.company !== c.name ? c.company : '', c.phone].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + bizTag(c.business) + '</div></a>' }); });
       Object.keys(byDay).forEach(function (k) { byDay[k].sort(function (a, b) { return a.t < b.t ? -1 : a.t > b.t ? 1 : 0; }); });
@@ -799,7 +837,9 @@
         '<section class="card list"><h2>This month</h2>' + (days.map(function (k) {
           return '<h3 class="day" id="d' + k + '">' + esc(nice(k)) + '</h3>' + byDay[k].map(function (i) { return i.line; }).join('');
         }).join('') || '<p class="muted">No jobs or follow-ups this month.</p>') + '</section>' +
-        '<div class="pad"><a class="btn" href="#/newjob">+ New job</a></div>';
+        '<div class="pad"><a class="btn" href="#/newjob">+ New job</a> <a class="btn" href="#/dispatch">Dispatch board</a></div>' +
+        '<section class="card" id="calfeed"></section>';
+      calFeedCard();
       [].forEach.call(view.querySelectorAll('[data-jid]'), function (ev) {
         ev.addEventListener('dragstart', function (e) { e.dataTransfer.setData('text/plain', ev.getAttribute('data-jid')); ev.classList.add('drag'); });
         ev.addEventListener('dragend', function () { ev.classList.remove('drag'); });
@@ -1702,11 +1742,13 @@
   function reports() {
     setTab('reports');
     return api('reports').then(function (d) {
+      setTimeout(funnelCard, 0);
       var months = d.months.map(function (m) { return { label: new Date(m.month + '-15T12:00:00').toLocaleDateString(undefined, { month: 'short', year: '2-digit' }), paid: m.paid }; });
       var q = d.quotes, decided = q.won + q.lost;
       view.innerHTML = '<div class="bar"><h1>Reports</h1></div>' +
         '<div class="stats"><div class="stat"><b>' + money(d.year.paid) + '</b><span>Paid this year (' + d.year.n + ' invoices)</span></div><div class="stat"><b>' + money(d.year.avg) + '</b><span>Average paid invoice</span></div>' +
         '<a class="stat" href="#/invoices/sent"><b>' + money(d.owed.owed) + '</b><span>Owed on ' + d.owed.n + ' invoices</span></a><a class="stat" href="#/invoices/overdue"><b>' + money(d.owed.overdue) + '</b><span>Overdue on ' + d.owed.overdue_n + '</span></a></div>' +
+        '<section class="card" id="funnel"></section>' +
         '<section class="card"><h2>Money in by month</h2>' + (months.length ? bars(months, 'paid', 'label') : '<p class="muted">No paid invoices yet.</p>') + '</section>' +
         '<section class="card"><h2>By business</h2>' + (d.businesses.length ? bars(d.businesses, 'paid', 'business') : '<p class="muted">Nothing yet.</p>') + '</section>' +
         '<section class="card"><h2>By trade</h2>' + (d.trades.length ? bars(d.trades, 'paid', 'trade') : '<p class="muted">Nothing yet.</p>') + '</section>' +
@@ -1927,23 +1969,23 @@
 
   // ---------- emails ----------
   var EM_ST = { replied: 'Replied', bounced: 'Bounced', auto: 'Auto-reply', sent: 'Sent', not_sent: 'Not sent' };
-  function emails(filter, q) {
+  function coldEmails(filter, q) {
     setTab('emails'); filter = filter || 'all';
     return api('emails?filter=' + filter + (q ? '&q=' + encodeURIComponent(q) : '')).then(function (d) {
       var c = d.counts;
-      view.innerHTML = '<div class="bar"><h1>Emails</h1></div>' +
+      view.innerHTML = '<div class="bar"><h1>Cold emails</h1><a class="btn sm" href="#/emails">All email</a></div>' +
         '<div class="stats">' + [['all', 'Cold emails'], ['replied', 'Replied'], ['auto', 'Auto-replies'], ['bounced', 'Bounced']].map(function (s) {
-          return '<a class="stat" href="#/emails/' + s[0] + '"><b>' + (c[s[0]] || 0) + '</b><span>' + s[1] + '</span></a>'; }).join('') + '</div>' +
+          return '<a class="stat" href="#/emails/' + (s[0] === 'all' ? 'cold' : s[0]) + '"><b>' + (c[s[0]] || 0) + '</b><span>' + s[1] + '</span></a>'; }).join('') + '</div>' +
         '<form class="search"><input type="search" name="q" placeholder="Search business or email" value="' + esc(q || '') + '"></form>' +
         '<div class="chips">' + [['all', 'All'], ['replied', 'Replied'], ['auto', 'Auto-reply'], ['sent', 'No answer yet'], ['bounced', 'Bounced'], ['not_sent', 'Not sent']].map(function (s) {
-          return '<a class="chip' + (filter === s[0] ? ' on' : '') + '" href="#/emails/' + s[0] + '">' + s[1] + '</a>'; }).join('') + '</div>' +
+          return '<a class="chip' + (filter === s[0] ? ' on' : '') + '" href="#/emails/' + (s[0] === 'all' ? 'cold' : s[0]) + '">' + s[1] + '</a>'; }).join('') + '</div>' +
         '<section class="card list">' + (d.emails.map(function (r) {
           return '<a class="row" href="#/contact/' + r.id + '"><div class="row-main"><b>' + esc(r.name) + '</b><span class="sub">' + esc(r.email || 'No email') + '</span>' +
             (r.subject ? '<span class="sub clip">' + esc(r.subject) + '</span>' : '') + '</div><div class="row-side"><span class="pill em-' + r.state + '">' + esc(EM_ST[r.state]) + '</span>' +
             (r.sent_at ? '<span class="sub">' + esc(when(r.sent_at)) + '</span>' : '') + (r.status !== 'outreach' && r.status !== 'prospect' ? '<span class="tag due">On pipeline</span>' : '') + '</div></a>';
         }).join('') || '<p class="muted">Nothing here.</p>') + '</section>' +
         '<p class="muted small pad">Only businesses that really reply go on your pipeline. Open one and tap Move to pipeline.</p>';
-      view.querySelector('.search').addEventListener('submit', function (e) { e.preventDefault(); emails(filter, e.target.q.value.trim()).catch(fail); });
+      view.querySelector('.search').addEventListener('submit', function (e) { e.preventDefault(); coldEmails(filter, e.target.q.value.trim()).catch(fail); });
     });
   }
 
@@ -2029,13 +2071,266 @@
     else location.hash = '#/brain';
   });
 
+  // ---------- emails: every email, filed on its contact ----------
+  var COLD_F = ['cold', 'replied', 'auto', 'sent', 'bounced', 'not_sent'];
+  var MAIL_KIND = { email_out: 'Sent', email_in: 'Reply', auto_reply: 'Auto-reply', bounce: 'Bounced' };
+  function emails(v, q) {
+    if (COLD_F.indexOf(v) >= 0) return coldEmails(v === 'cold' ? 'all' : v, q);
+    setTab('emails'); v = ['talk', 'all', 'unfiled', 'replies'].indexOf(v) >= 0 ? v : 'talk';
+    return api('emails?view=' + v + (q ? '&q=' + encodeURIComponent(q) : '')).then(function (d) {
+      var c = d.counts;
+      var tabs = '<div class="chips">' + [['talk', 'Conversations'], ['replies', 'Replies'], ['all', 'All mail'], ['unfiled', 'Not filed' + (c.unfiled ? ' (' + c.unfiled + ')' : '')], ['cold', 'Cold emails']].map(function (s) {
+        return '<a class="chip' + (v === s[0] ? ' on' : '') + '" href="#/emails/' + s[0] + '">' + esc(s[1]) + '</a>'; }).join('') + '</div>';
+      var body = '';
+      if (v === 'unfiled') {
+        body = '<section class="card list">' + (d.unfiled.map(function (r) {
+          return '<div class="row mailrow" data-mid="' + r.id + '"><div class="row-main"><b>' + esc(r.name || r.addr) + '</b><span class="sub">' + esc((r.direction === 'out' ? 'To ' : 'From ') + r.addr) + '</span>' +
+            '<span class="sub clip">' + esc(r.subject || '(no subject)') + '</span><span class="sub">' + esc((r.body || '').slice(0, 220)) + '</span>' +
+            '<div class="mailacts"><select class="mfile" aria-label="File on"><option value="">File on a contact...</option></select><button class="btn sm solid" data-mact="lead">New lead</button><button class="btn sm" data-mact="hide">Hide</button>' + (r.url ? '<a class="btn sm" href="' + esc(r.url) + '" target="_blank" rel="noopener">Open in Gmail</a>' : '') + '</div></div>' +
+            '<div class="row-side"><span class="sub">' + esc(when(r.sent_at)) + '</span></div></div>';
+        }).join('') || '<p class="muted">All caught up. Email from someone who isn\'t in the CRM yet lands here so you can file it.</p>') + '</section>';
+      } else if (v === 'all') {
+        body = '<section class="card list">' + (d.mail.map(function (r) {
+          return '<a class="row" href="#/contact/' + r.contact_id + '"><div class="row-main"><b>' + esc(r.name) + '</b><span class="sub clip">' + esc(r.subject || r.party || '') + '</span><span class="sub clip">' + esc(r.snippet) + '</span></div>' +
+            '<div class="row-side"><span class="pill em-' + (r.kind === 'email_in' ? 'replied' : r.kind === 'bounce' ? 'bounced' : r.kind === 'auto_reply' ? 'auto' : 'sent') + '">' + esc(MAIL_KIND[r.kind] || '') + '</span><span class="sub">' + esc(when(r.at)) + '</span></div></a>';
+        }).join('') || '<p class="muted">No email filed yet.</p>') + '</section>';
+      } else {
+        body = '<section class="card list">' + (d.convs.map(function (r) {
+          return '<a class="row" href="#/contact/' + r.id + '"><div class="row-main"><b>' + esc(r.name) + (r.company && r.company !== r.name ? ' <span class="sub">' + esc(r.company) + '</span>' : '') + '</b><span class="sub clip">' + esc(r.subject || '') + '</span><span class="sub clip">' + esc(r.snippet) + '</span></div>' +
+            '<div class="row-side"><span class="pill em-' + (r.last_kind === 'email_in' ? 'replied' : r.last_kind === 'bounce' ? 'bounced' : r.last_kind === 'auto_reply' ? 'auto' : 'sent') + '">' + esc(r.last_kind === 'email_in' ? 'They wrote' : MAIL_KIND[r.last_kind] || '') + '</span><span class="sub">' + esc(when(r.last_at)) + '</span>' +
+            '<span class="sub">' + r.count + ' email' + (r.count > 1 ? 's' : '') + '</span>' + (r.kind === 'customer' ? '<span class="pill cust">Customer</span>' : '') + '</div></a>';
+        }).join('') || '<p class="muted">No conversations yet.</p>') + '</section>';
+      }
+      view.innerHTML = '<div class="bar"><h1>Emails</h1></div>' +
+        '<div class="stats"><a class="stat" href="#/emails/talk"><b>' + c.talk + '</b><span>Conversations</span></a><a class="stat" href="#/emails/replies"><b>' + c.replies + '</b><span>Wrote back</span></a><a class="stat" href="#/emails/unfiled"><b>' + c.unfiled + '</b><span>Not filed</span></a><a class="stat" href="#/emails/all"><b>' + c.mail + '</b><span>Emails filed</span></a></div>' +
+        '<form class="search"><input type="search" name="q" placeholder="Search name, company or email text" value="' + esc(q || '') + '"></form>' + tabs + body +
+        '<p class="muted small pad">Email you send and get at jaden@jjcoastalcomplete.pro and your Gmail is filed here on the right contact, job and invoice. Replies to cold emails go on your pipeline.</p>';
+      view.querySelector('.search').addEventListener('submit', function (e) { e.preventDefault(); emails(v, e.target.q.value.trim()).catch(fail); });
+      if (v !== 'unfiled' || !d.unfiled.length) return;
+      api('clients').then(function (cl) {
+        var o = cl.clients.map(function (x) { return '<option value="' + x.id + '">' + esc(x.name + (x.company && x.company !== x.name ? ' (' + x.company + ')' : '')) + '</option>'; }).join('');
+        [].forEach.call(view.querySelectorAll('.mfile'), function (s) { s.insertAdjacentHTML('beforeend', o); });
+      }).catch(function () {});
+      [].forEach.call(view.querySelectorAll('.mailrow'), function (row) {
+        var mid = row.getAttribute('data-mid');
+        row.querySelector('.mfile').addEventListener('change', function (e) {
+          if (!e.target.value) return;
+          api('mail/' + mid + '/file', { method: 'POST', body: { contact_id: e.target.value } }).then(function () { toast('Filed'); emails('unfiled'); }).catch(fail);
+        });
+        [].forEach.call(row.querySelectorAll('[data-mact]'), function (b) {
+          b.addEventListener('click', function () {
+            var act = b.getAttribute('data-mact');
+            var payload = act === 'hide' ? { sender: confirm('Also hide future email from this sender?') } : { business: curBiz() || null };
+            b.disabled = true;
+            api('mail/' + mid + '/' + act, { method: 'POST', body: payload }).then(function (r) {
+              if (act === 'lead') { toast('Added as a new lead'); location.hash = '#/contact/' + r.contact_id; } else { toast('Hidden'); emails('unfiled'); }
+            }).catch(function (err) { b.disabled = false; fail(err); });
+          });
+        });
+      });
+    });
+  }
+
+  // ---------- maintenance plans (service agreements) ----------
+  var PLAN_P = [['week', 'Weekly'], ['2weeks', 'Every 2 weeks'], ['month', 'Monthly'], ['quarter', 'Every 3 months'], ['6months', 'Every 6 months'], ['year', 'Yearly']];
+  function plans() {
+    setTab('plans');
+    return api('agreements').then(function (d) {
+      var act = d.agreements.filter(function (a) { return a.status === 'active'; });
+      view.innerHTML = '<div class="bar"><h1>Maintenance plans</h1><a class="btn solid sm" href="#/plan/new">+ New plan</a></div>' +
+        '<div class="stats"><div class="stat"><b>' + money(d.mrr) + '</b><span>Each month</span></div><div class="stat"><b>' + money(d.mrr * 12) + '</b><span>Each year</span></div><div class="stat"><b>' + act.length + '</b><span>Active plans</span></div></div>' +
+        '<section class="card list">' + (d.agreements.map(function (a) {
+          return '<a class="row" href="#/plan/' + a.id + '"><div class="row-main"><b>' + esc(a.title) + '</b><span class="sub">' + esc(a.contact_name + (a.company && a.company !== a.contact_name ? ' (' + a.company + ')' : '')) + '</span>' +
+            '<span class="sub">' + esc(label(PLAN_P, a.visit_every)) + ' visits' + (a.next_visit ? ', next ' + nice(a.next_visit) : '') + '</span></div>' +
+            '<div class="row-side"><b>' + money(a.price) + '</b><span class="sub">' + esc(label(PLAN_P, a.bill_every).toLowerCase()) + '</span>' + (a.status !== 'active' ? '<span class="pill">' + esc(a.status === 'paused' ? 'Paused' : 'Ended') + '</span>' : '') + bizTag(a.business) + '</div></a>';
+        }).join('') || '<p class="muted">No plans yet. A maintenance plan books its own visits two weeks ahead and drafts its own invoice each period, so steady monthly work keeps coming in.</p>') + '</section>';
+    });
+  }
+  function planFields(a, clients) {
+    a = a || {};
+    return '<form class="card form" id="pform">' +
+      (clients ? '<label>Customer<select name="contact_id" required><option value="">Pick the customer</option>' + clients.map(function (c) { return '<option value="' + c.id + '"' + (String(c.id) === String(a.contact_id) ? ' selected' : '') + '>' + esc(c.name + (c.company && c.company !== c.name ? ' (' + c.company + ')' : '')) + '</option>'; }).join('') + '</select></label>' : '') +
+      '<label>Plan name<input name="title" required maxlength="120" placeholder="Monthly conveyor and pump PM" value="' + esc(a.title) + '"></label>' +
+      '<label>Price each billing period ($)<input name="price" inputmode="decimal" value="' + esc(a.price != null ? a.price : '') + '"></label>' +
+      '<label>Bill<select name="bill_every">' + opts(PLAN_P, a.bill_every || 'month') + '</select></label>' +
+      '<label>Visits<select name="visit_every">' + opts(PLAN_P, a.visit_every || 'month') + '</select></label>' +
+      (a.id ? '<label>Next visit<input type="date" name="next_visit" value="' + esc(a.next_visit || '') + '"></label><label>Next invoice<input type="date" name="next_bill" value="' + esc(a.next_bill || '') + '"></label>'
+        : '<label>Starts (first invoice)<input type="date" name="start_date" value="' + esc(a.start_date || today()) + '"></label><label>First visit<input type="date" name="first_visit" value="' + esc(today()) + '"></label>') +
+      '<label>Visit start time<input type="time" name="start_time" value="' + esc(a.start_time || '') + '"></label>' +
+      '<label>Hours per visit<input name="visit_hours" inputmode="decimal" value="' + esc(a.visit_hours || '') + '"></label>' +
+      '<label>Where<input name="location" maxlength="200" placeholder="Same as the customer\'s address" value="' + esc(a.location || '') + '"></label>' +
+      tradeField(a.service || '') + bizField(a.business, a.service) +
+      '<label>Ends (leave empty for no end)<input type="date" name="end_date" value="' + esc(a.end_date || '') + '"></label>' +
+      '<label>What each visit covers<textarea name="details" rows="4" maxlength="2000" placeholder="Grease and check conveyors, check pump seals, belt tension, 30-point report">' + esc(a.details || '') + '</textarea></label>' +
+      '<label class="check"><input type="checkbox" name="auto_invoice"' + (a.auto_invoice === 0 ? '' : ' checked') + '> Draft the invoice each period (you look it over and send it)</label>' +
+      (a.id ? '<label>Status<select name="status">' + opts([['active', 'Active'], ['paused', 'Paused'], ['ended', 'Ended']], a.status) + '</select></label>' : '') +
+      '<button class="btn solid wide" type="submit">Save plan</button></form>';
+  }
+  function planForm(a, cid) {
+    setTab('plans');
+    return Promise.all([api('clients'), trades()]).then(function (r) {
+      view.innerHTML = '<div class="bar"><h1>New maintenance plan</h1><a class="btn sm" href="#/plans">Cancel</a></div>' + planFields({ contact_id: cid }, r[0].clients);
+      var f = document.getElementById('pform'); hookBizAuto(f);
+      f.addEventListener('submit', function (e) {
+        e.preventDefault(); var b = formData(f);
+        api('agreements', { method: 'POST', body: b }).then(function (x) { toast('Plan saved. Its visits are on the calendar.'); location.hash = '#/plan/' + x.id; }).catch(fail);
+      });
+    });
+  }
+  function planPage(id, editing) {
+    setTab('plans');
+    return Promise.all([api('agreements/' + id), trades()]).then(function (r) {
+      var d = r[0], a = d.agreement;
+      if (editing) {
+        view.innerHTML = '<div class="bar"><h1>Edit plan</h1><a class="btn sm" href="#/plan/' + id + '">Cancel</a></div>' + planFields(a, null) +
+          (ME.role === 'owner' ? '<section class="card"><button class="btn danger wide" id="pdel">Delete this plan</button><p class="muted small">Booked visits still to come are removed. Past jobs and invoices stay.</p></section>' : '');
+        var f = document.getElementById('pform'); hookBizAuto(f);
+        f.addEventListener('submit', function (e) { e.preventDefault(); api('agreements/' + id, { method: 'PUT', body: formData(f) }).then(function () { toast('Saved'); location.hash = '#/plan/' + id; }).catch(fail); });
+        var del = document.getElementById('pdel');
+        if (del) del.addEventListener('click', function () { if (!confirm('Delete this plan?')) return; api('agreements/' + id, { method: 'DELETE' }).then(function () { toast('Deleted'); location.hash = '#/plans'; }).catch(fail); });
+        return;
+      }
+      view.innerHTML = '<div class="bar"><h1>' + esc(a.title) + '</h1><a class="btn sm" href="#/plan/' + id + '/edit">Edit</a></div>' +
+        '<section class="card"><div class="facts">' +
+        '<div><span>Customer</span><a href="#/contact/' + a.contact_id + '"><b>' + esc(a.contact_name) + '</b></a></div>' +
+        '<div><span>Price</span><b>' + money(a.price) + '</b><small>' + esc(label(PLAN_P, a.bill_every)) + ', ' + money(a.monthly) + ' a month</small></div>' +
+        '<div><span>Next visit</span><b>' + esc(a.next_visit ? nice(a.next_visit) : 'None') + '</b><small>' + esc(label(PLAN_P, a.visit_every)) + '</small></div>' +
+        '<div><span>Next invoice</span><b>' + esc(a.auto_invoice && a.next_bill ? nice(a.next_bill) : 'Off') + '</b><small>' + esc(a.status === 'active' ? 'Active' : a.status === 'paused' ? 'Paused' : 'Ended') + '</small></div>' +
+        '</div>' + (a.details ? '<p class="pre">' + esc(a.details) + '</p>' : '') + '</section>' +
+        '<section class="card list"><h2>Visits</h2>' + (d.jobs.map(function (j) { return '<a class="row" href="#/job/' + j.id + '"><div class="row-main"><b>' + esc(nice(j.scheduled_for)) + (j.start_time ? ', ' + esc(time12(j.start_time)) : '') + '</b><span class="sub">' + esc(j.title) + '</span></div><div class="row-side"><span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span></div></a>'; }).join('') || '<p class="muted">Visits are booked two weeks ahead.</p>') + '</section>' +
+        '<section class="card list"><h2>Invoices</h2>' + (d.invoices.map(function (i) { return '<a class="row" href="#/invoice/' + i.id + '"><div class="row-main"><b>' + esc(i.number) + '</b><span class="sub">Due ' + esc(nice(i.due_date)) + '</span></div><div class="row-side"><b>' + money(i.total) + '</b><span class="pill">' + esc(i.status) + '</span></div></a>'; }).join('') || '<p class="muted">Each period\'s invoice shows here as a draft on its day.</p>') + '</section>';
+    });
+  }
+
+  // ---------- price book ----------
+  var PB_KIND = [['service', 'Service'], ['labor', 'Labor'], ['part', 'Part'], ['material', 'Material'], ['equipment', 'Equipment rental'], ['fee', 'Fee']];
+  var pbCache = null;
+  function priceBook() { if (pbCache) return Promise.resolve(pbCache); return api('pricebook').then(function (d) { pbCache = d.items.filter(function (x) { return x.active; }); return pbCache; }).catch(function () { return []; }); }
+  // On invoice and quote lines, typing a price book item fills in its price.
+  document.addEventListener('focusin', function (e) {
+    var el = e.target; if (!el || !el.classList || !el.classList.contains('idesc') || el.getAttribute('list')) return;
+    priceBook().then(function (items) {
+      if (!items.length) return;
+      var dl = document.getElementById('pblist');
+      if (!dl) { dl = document.createElement('datalist'); dl.id = 'pblist'; document.body.appendChild(dl); }
+      dl.innerHTML = items.map(function (x) { return '<option value="' + esc(x.name) + '">' + esc(money(x.price) + (x.unit ? ' / ' + x.unit : '')) + '</option>'; }).join('');
+      el.setAttribute('list', 'pblist');
+    });
+  });
+  document.addEventListener('change', function (e) {
+    var el = e.target; if (!el || !el.classList || !el.classList.contains('idesc') || !pbCache) return;
+    var it = pbCache.filter(function (x) { return x.name === el.value; })[0], row = el.closest('.iline'), pr = row && row.querySelector('.iprice');
+    if (!it || !pr || (pr.value && parseFloat(pr.value) > 0)) return;
+    pr.value = it.price; pr.dispatchEvent(new Event('input', { bubbles: true })); pr.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  function pricebook() {
+    setTab('pricebook');
+    return Promise.all([api('pricebook'), trades()]).then(function (r) {
+      var d = r[0];
+      function rowHtml(x) {
+        return '<div class="row pbrow" data-pid="' + x.id + '"><div class="row-main"><b>' + esc(x.name) + '</b><span class="sub">' + esc([label(PB_KIND, x.kind), x.trade, x.unit ? 'per ' + x.unit : ''].filter(Boolean).join(' · ')) + '</span>' + (x.details ? '<span class="sub">' + esc(x.details) + '</span>' : '') + '</div>' +
+          '<div class="row-side"><b>' + money(x.price) + '</b>' + (x.cost != null ? '<span class="sub">Cost ' + money(x.cost) + (x.price > 0 ? ', ' + Math.round((x.price - x.cost) / x.price * 100) + '% margin' : '') + '</span>' : '') + (x.active ? '' : '<span class="pill">Off</span>') + '<button class="btn sm" data-pedit="' + x.id + '">Edit</button></div></div>';
+      }
+      function formHtml(x) {
+        x = x || {};
+        return '<form class="card form" id="pbform"><h2>' + (x.id ? 'Edit item' : 'Add an item') + '</h2>' +
+          '<label>Name<input name="name" required maxlength="160" placeholder="Pump seal replacement" value="' + esc(x.name) + '"></label>' +
+          '<label>Kind<select name="kind">' + opts(PB_KIND, x.kind || 'service') + '</select></label>' +
+          '<label>Price ($)<input name="price" inputmode="decimal" value="' + esc(x.price != null ? x.price : '') + '"></label>' +
+          '<label>Your cost ($, optional)<input name="cost" inputmode="decimal" value="' + esc(x.cost != null ? x.cost : '') + '"></label>' +
+          '<label>Per (optional)<input name="unit" maxlength="20" placeholder="hour, foot, each" value="' + esc(x.unit || '') + '"></label>' +
+          tradeField(x.trade || '').replace('name="service"', 'name="trade"') +
+          '<label>Notes<textarea name="details" rows="2" maxlength="1000">' + esc(x.details || '') + '</textarea></label>' +
+          (x.id ? '<label class="check"><input type="checkbox" name="active"' + (x.active ? ' checked' : '') + '> Show in the list</label>' : '') +
+          '<button class="btn solid wide" type="submit">Save</button>' + (x.id ? '<button class="btn danger wide" type="button" id="pbdel">Delete</button>' : '') + '</form>';
+      }
+      view.innerHTML = '<div class="bar"><h1>Price book</h1></div><p class="muted small pad">Your standard prices for work, labor, parts and rentals. On an invoice or quote, start typing a line and pick one: the price fills in.</p>' +
+        '<div id="pbf">' + formHtml() + '</div><section class="card list">' + (d.items.map(rowHtml).join('') || '<p class="muted">No items yet.</p>') + '</section>';
+      function hookForm(x) {
+        var f = document.getElementById('pbform');
+        f.addEventListener('submit', function (e) {
+          e.preventDefault(); var b = formData(f); if (!x) b.active = true;
+          api('pricebook' + (x ? '/' + x.id : ''), { method: x ? 'PUT' : 'POST', body: b }).then(function () { pbCache = null; toast('Saved'); pricebook(); }).catch(fail);
+        });
+        var del = document.getElementById('pbdel');
+        if (del) del.addEventListener('click', function () { if (!confirm('Delete this item?')) return; api('pricebook/' + x.id, { method: 'DELETE' }).then(function () { pbCache = null; pricebook(); }).catch(fail); });
+      }
+      hookForm(null);
+      [].forEach.call(view.querySelectorAll('[data-pedit]'), function (b) {
+        b.addEventListener('click', function () {
+          var x = d.items.filter(function (i) { return String(i.id) === b.getAttribute('data-pedit'); })[0];
+          document.getElementById('pbf').innerHTML = formHtml(x); hookForm(x); window.scrollTo(0, 0);
+        });
+      });
+    });
+  }
+
+  // ---------- dispatch board: who is where today ----------
+  function dispatch(day) {
+    setTab('dispatch');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day || '')) day = today();
+    var p = day.split('-'), dt = new Date(+p[0], +p[1] - 1, +p[2]);
+    var prev = ymd(new Date(+p[0], +p[1] - 1, +p[2] - 1)), next = ymd(new Date(+p[0], +p[1] - 1, +p[2] + 1));
+    return api('dispatch?day=' + day).then(function (d) {
+      var cols = [{ id: '', name: 'Not assigned' }].concat(d.users.map(function (u) { return { id: String(u.id), name: u.name || u.username }; }));
+      function card(j) {
+        return '<div class="dcard"><a href="#/job/' + j.id + '"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' ' : '') + esc(j.title) + '</b></a><span class="sub">' + esc([j.contact_name, jobLoc(j)].filter(Boolean).join(' · ')) + '</span>' +
+          '<span class="pill js-' + esc(j.status) + '">' + esc(label(JOB_ST, j.status)) + '</span>' +
+          '<div class="dctl"><select data-jassign="' + j.id + '" aria-label="Assign to">' + cols.map(function (c) { return '<option value="' + c.id + '"' + (String(j.assigned_to || '') === c.id ? ' selected' : '') + '>' + esc(c.id ? c.name : 'Nobody') + '</option>'; }).join('') + '</select>' +
+          '<input type="time" data-jtime="' + j.id + '" value="' + esc(j.start_time || '') + '" aria-label="Start time">' + (j.scheduled_for ? '' : '<button class="btn sm" data-jday="' + j.id + '">Book for this day</button>') + '</div></div>';
+      }
+      var byCol = {}; cols.forEach(function (c) { byCol[c.id] = []; });
+      d.jobs.forEach(function (j) { var k = String(j.assigned_to || ''); (byCol[k] || byCol['']).push(j); });
+      view.innerHTML = '<div class="bar"><h1>Dispatch: ' + esc(dt.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })) + '</h1><div class="calnav"><a class="btn sm" href="#/dispatch/' + prev + '">Prev</a><a class="btn sm" href="#/dispatch/' + today() + '">Today</a><a class="btn sm" href="#/dispatch/' + next + '">Next</a></div></div>' +
+        '<div class="dboard">' + cols.map(function (c) { return '<section class="card dcol"><h2>' + esc(c.name) + ' <span class="sub">' + byCol[c.id].length + '</span></h2>' + (byCol[c.id].map(card).join('') || '<p class="muted small">Nothing booked.</p>') + '</section>'; }).join('') + '</div>' +
+        (d.unscheduled.length ? '<section class="card"><h2>Booked, no day yet</h2>' + d.unscheduled.map(card).join('') + '</section>' : '') +
+        '<p class="muted small pad">Pick who goes and the start time; it saves right away. Booking a day gets the customer\'s confirmation text ready on Home.</p>';
+      function save(jid, b, msg) { api('jobs/' + jid, { method: 'PUT', body: b }).then(function () { toast(msg); dispatch(day); }).catch(fail); }
+      [].forEach.call(view.querySelectorAll('[data-jassign]'), function (s) { s.addEventListener('change', function () { save(s.getAttribute('data-jassign'), { assigned_to: s.value || null }, s.value ? 'Assigned' : 'Unassigned'); }); });
+      [].forEach.call(view.querySelectorAll('[data-jtime]'), function (s) { s.addEventListener('change', function () { save(s.getAttribute('data-jtime'), { start_time: s.value || null }, 'Time saved'); }); });
+      [].forEach.call(view.querySelectorAll('[data-jday]'), function (b) { b.addEventListener('click', function () { save(b.getAttribute('data-jday'), { scheduled_for: day, status: 'scheduled' }, 'Booked for ' + nice(day)); }); });
+    });
+  }
+
+  // ---------- calendar: send jobs to Google Calendar ----------
+  function calFeedCard() {
+    if (ME.role !== 'owner') return;
+    var box = document.getElementById('calfeed'); if (!box) return;
+    api('calfeed').then(function (d) {
+      function draw(on, link) {
+        var g = link ? 'https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(link.replace(/^https:/, 'webcal:')) : '';
+        box.innerHTML = '<h2>Google Calendar</h2>' + (on ? '<p class="muted small">Your jobs, plan visits and paid invoices show in Google Calendar as their own calendar, "J&amp;J CRM jobs". Google checks for changes every few hours.</p><div class="acts"><a class="btn solid sm" href="' + esc(g) + '" target="_blank" rel="noopener">Add to Google Calendar</a><button class="btn sm" id="cfcopy">Copy link</button><button class="btn sm" id="cfoff">Turn off</button></div><p class="muted small">Keep this link private: anyone with it can see your job list.</p>'
+          : '<p class="muted small">Show every job, plan visit and paid invoice in your Google Calendar, updated on its own.</p><button class="btn solid sm" id="cfon">Turn on</button>');
+        var on1 = document.getElementById('cfon'), off = document.getElementById('cfoff'), cp = document.getElementById('cfcopy');
+        if (on1) on1.addEventListener('click', function () { api('calfeed', { method: 'POST', body: {} }).then(function (r) { draw(true, r.url); }).catch(fail); });
+        if (off) off.addEventListener('click', function () { if (!confirm('Turn off the Google Calendar link? Google stops getting updates.')) return; api('calfeed', { method: 'DELETE' }).then(function () { draw(false); }).catch(fail); });
+        if (cp) cp.addEventListener('click', function () { (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(function () { toast('Link copied'); }, function () { prompt('Copy this link', link); }); });
+      }
+      draw(d.on, d.url);
+    }).catch(function () {});
+  }
+
+  // ---------- reports: where the money comes from ----------
+  function funnelCard() {
+    var box = document.getElementById('funnel'); if (!box) return;
+    api('funnel').then(function (d) {
+      var q = d.quotes || {}, inv = d.invoices || {}, rate = (q.won || 0) + (q.lost || 0) ? Math.round((q.won || 0) / ((q.won || 0) + (q.lost || 0)) * 100) + '%' : 'None yet';
+      box.innerHTML = '<h2>Sales, last 12 months</h2><div class="facts"><div><span>Quotes won</span><b>' + esc(rate) + '</b><small>' + (q.won || 0) + ' won, ' + (q.lost || 0) + ' lost, ' + Math.max(0, (q.sent || 0) - (q.won || 0) - (q.lost || 0)) + ' waiting</small></div>' +
+        '<div><span>Average paid job</span><b>' + money(inv.avg) + '</b><small>' + (inv.n || 0) + ' paid invoices</small></div>' +
+        '<div><span>Maintenance plans</span><b>' + money(d.plans.mrr) + '/mo</b><small>' + d.plans.n + ' active</small></div></div>' +
+        '<h3 class="day">Where leads come from</h3>' + (d.sources.map(function (s) { return '<div class="row"><div class="row-main"><b>' + esc(s.source) + '</b><span class="sub">' + s.leads + ' leads, ' + s.won + ' won, ' + s.working + ' in progress</span></div><div class="row-side"><b>' + money(s.paid) + '</b><span class="sub">paid</span></div></div>'; }).join('') || '<p class="muted">No leads yet.</p>');
+    }).catch(function () {});
+  }
+
   // ---------- router ----------
-  function route() {
+  function route(ev, soft) {
+    routePaths = {};
+    var keepY = soft ? window.scrollY : 0;
     var raw = (location.hash || '#/').slice(2), qi = raw.indexOf('?'), trade = '';
     if (qi >= 0) { var m = /(?:^|&)trade=([^&]*)/.exec(raw.slice(qi + 1)); trade = m ? decodeURIComponent(m[1]) : ''; raw = raw.slice(0, qi); }
     var h = raw.split('/');
     var p;
-    window.scrollTo(0, 0);
+    if (!soft) window.scrollTo(0, 0);
     syncGeo();
     if (fab && fab.isConnected) fab.style.display = h[0] === 'brain' ? 'none' : '';
     if (ME.role === 'tech' && ['', 'job', 'jobs', 'invoices', 'invoice', 'settings', 'contact', 'time'].indexOf(h[0]) < 0) h = [''];
@@ -2052,6 +2347,10 @@
       case 'jobs': p = jobs(h[1], trade); break;
       case 'settings': p = settings(); break;
       case 'emails': p = emails(h[1]); break;
+      case 'plans': p = plans(); break;
+      case 'plan': p = h[1] === 'new' ? planForm(null, h[2]) : planPage(h[1], h[2] === 'edit'); break;
+      case 'pricebook': p = pricebook(); break;
+      case 'dispatch': p = dispatch(h[1]); break;
       case 'pipeline': p = pipeline(); break;
       case 'invoices': p = invoices(h[1]); break;
       case 'texts': p = h[1] ? thread(h[1]) : texts(); break;
@@ -2076,6 +2375,7 @@
       case 'brain': var cm = /(?:^|[?&])c=(\d+)/.exec((location.hash || '').split('?')[1] ? '?' + location.hash.split('?')[1] : ''); p = brain(cm ? +cm[1] : null); break;
       default: p = home();
     }
+    if (soft) Promise.resolve(p).then(function () { window.scrollTo(0, keepY); }, function () {});
     Promise.resolve(p).catch(function (e) { if (e && e.message === 'signed out') return; view.innerHTML = '<section class="card"><p>' + esc(e && e.message ? e.message : 'Something went wrong.') + '</p><a class="btn" href="#/">Back to home</a></section>'; });
   }
   var side = document.getElementById('side'), scrim = document.getElementById('scrim'), mb = document.getElementById('menubtn');
@@ -2087,12 +2387,14 @@
   var bs = document.getElementById('bizswitch');
   if (bs) { bs.value = curBiz(); bs.addEventListener('change', function () { try { localStorage.setItem('jjcrm_biz', bs.value); } catch (e) {} menu(false); route(); }); }
   window.addEventListener('hashchange', route);
-  api('me').then(function (d) {
+  var BOOT = {}; try { BOOT = JSON.parse(document.body.getAttribute('data-boot') || '{}'); } catch (e) {}
+  (BOOT.user ? Promise.resolve({ user: BOOT.user, boot: true }) : api('me')).then(function (d) {
     ME = d.user;
     document.body.classList.add('role-' + ME.role);
     if (ME.role === 'tech') [].forEach.call(document.querySelectorAll('.sidenav a, .top .add'), function (a) { var t = a.getAttribute('data-tab'); if (t === 'money') { a.setAttribute('href', '#/invoices'); a.textContent = 'Invoices'; } if (t === 'team') { a.textContent = 'Timesheets'; a.setAttribute('href', '#/time'); } if (['home', 'jobs', 'money', 'settings', 'team'].indexOf(t) < 0) a.style.display = 'none'; });
     if (ME.role === 'tech' && fab) fab.remove();
     if (ME.role === 'tech' && bs) bs.style.display = 'none';
+    if (d.boot && BOOT.stages) { applyStages(BOOT.stages); return; }
     return api('pipelines').then(function (p) { applyStages(p.stages); }).catch(function () {});
-  }).catch(function () {}).then(route);
+  }).catch(function () {}).then(function () { route(); });
 })();

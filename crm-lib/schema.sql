@@ -137,3 +137,9 @@ CREATE TABLE IF NOT EXISTS geo_counties (fips TEXT PRIMARY KEY, name TEXT, bbox 
 -- Photos and files people text in (kept at Twilio, shown through the CRM).
 CREATE TABLE IF NOT EXISTS msg_media (id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, url TEXT NOT NULL, mime TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(message_id, url));
 CREATE INDEX IF NOT EXISTS msg_media_msg ON msg_media(message_id);
+-- Dec 23: email filing, maintenance plans, price book (also created on first use by crm-lib/pro.js)
+CREATE TABLE IF NOT EXISTS mail_unfiled (id INTEGER PRIMARY KEY, ext_id TEXT UNIQUE, account TEXT, direction TEXT NOT NULL DEFAULT 'in', addr TEXT, name TEXT, subject TEXT, body TEXT, url TEXT, sent_at TEXT, status TEXT NOT NULL DEFAULT 'new', contact_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS notes_kind ON notes(kind, created_at);
+CREATE TABLE IF NOT EXISTS agreements (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, title TEXT NOT NULL, business TEXT, service TEXT, price REAL NOT NULL DEFAULT 0, bill_every TEXT NOT NULL DEFAULT 'month', visit_every TEXT NOT NULL DEFAULT 'month', visit_hours REAL, start_time TEXT, location TEXT, details TEXT, start_date TEXT NOT NULL, end_date TEXT, next_visit TEXT, next_bill TEXT, auto_invoice INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS price_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'service', unit TEXT, price REAL NOT NULL DEFAULT 0, cost REAL, trade TEXT, details TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+-- ALTER TABLE jobs ADD COLUMN agreement_id INTEGER; ALTER TABLE invoices ADD COLUMN agreement_id INTEGER;

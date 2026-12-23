@@ -221,3 +221,12 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .08em; font-size: 1.05rem; }
 .bigmap{height:auto;aspect-ratio:640/420;object-fit:cover;background:#eef2f4;display:block}
 .mms{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0}.mms img{max-width:220px;max-height:260px;border-radius:10px;display:block;background:#eef2f4;object-fit:cover}
+/* Emails not filed, dispatch board (Dec 23) */
+.mailacts{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem}.mailacts select{max-width:100%;min-height:36px;width:auto;flex:1 1 12rem}
+.dboard{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:.8rem}
+.dcol h2{display:flex;justify-content:space-between;align-items:baseline}
+.dcard{display:flex;flex-direction:column;gap:.25rem;border:1px solid var(--line);border-radius:8px;padding:.6rem .7rem;margin-bottom:.55rem;background:#fff}
+.dcard a{color:inherit;text-decoration:none}.dcard .pill{align-self:flex-start}
+.dctl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.3rem}.dctl select,.dctl input{min-height:36px;width:auto;flex:1 1 7rem}
+.ev.js-paid{background:#e2f3e7;color:var(--green)}
+.card .bar .acts{display:flex;gap:.4rem;flex-wrap:wrap}
