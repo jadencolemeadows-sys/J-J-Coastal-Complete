@@ -111,7 +111,7 @@ const head = (title) => `<!doctype html><html lang="en"><head><meta charset="utf
 const LOGIN_HTML = (mode) => `${head(mode === 'setup' ? 'Set up your CRM' : mode === 'reset' ? 'Reset your password' : 'Sign in | J&J CRM')}<body class="auth"><main class="authbox">
 <div class="brand"><span>J&amp;J</span> CRM</div>
 ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the reset code you were given and your username, then pick a new password.</p>
-<p class="muted small">Owner? Type your username below, then tap <button type="button" class="linkbtn" id="sendcode">Text me a code</button> and it goes to your cell.</p><p id="sendmsg" class="muted small" hidden></p>
+<p class="muted small">Owner? Type your username below (capitals don't matter), then tap <button type="button" class="linkbtn" id="sendcode">Text me a code</button> and it goes to your cell.</p><p id="sendmsg" class="muted small" hidden></p>
 <form id="authform" data-mode="reset" autocomplete="on">
 <label>Reset code<input name="code" required autocomplete="one-time-code" autocapitalize="characters" spellcheck="false"></label>
 <label>Username<input name="username" required maxlength="40" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
@@ -166,7 +166,7 @@ async function handleLogin(req, db) {
   if (await tooManyAttempts(db, ip)) return json({ ok: false, error: 'Too many tries. Wait 15 minutes, then try again.' }, 429);
   const d = await req.json().catch(() => ({}));
   const username = oneLine(d.username, 40), password = String(d.password || '').slice(0, 200);
-  const u = username && await db.prepare('SELECT id, pass_hash, salt FROM users WHERE username = ?').bind(username).first();
+  const u = username && await db.prepare('SELECT id, pass_hash, salt FROM users WHERE username = ? COLLATE NOCASE').bind(username).first();
   const check = await pbkdf2(password || 'x', u ? unb64(u.salt) : new Uint8Array(16));
   if (!u || !safeEqual(check, u.pass_hash)) {
     await noteFailure(db, ip);
@@ -186,7 +186,7 @@ async function handleSetup(req, db) {
   if (!row) { await noteFailure(db, ip); return json({ ok: false, error: 'That setup code is not valid or has expired.' }, 401); }
   if (!name || !/^[A-Za-z0-9._@-]{3,40}$/.test(username)) return json({ ok: false, error: 'Pick a username of 3 to 40 letters or numbers.' }, 400);
   if (password.length < 10 || password.length > 200) return json({ ok: false, error: 'Use a password of 10 characters or more.' }, 400);
-  if (await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first()) return json({ ok: false, error: 'That username is taken. Pick another.' }, 400);
+  if (await db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').bind(username).first()) return json({ ok: false, error: 'That username is taken. Pick another.' }, 400);
   const { salt, hash } = await hashPassword(password);
   const r = await db.prepare("INSERT INTO users (username, name, pass_hash, salt, role) VALUES (?, ?, ?, ?, 'owner')").bind(username, name, hash, salt).run();
   await db.prepare('DELETE FROM setup_codes WHERE code_hash = ?').bind(row.code_hash).run();
@@ -202,7 +202,7 @@ async function handleReset(req, db) {
   const d = await req.json().catch(() => ({}));
   const code = oneLine(d.code, 40).toUpperCase().replace(/[^A-Z0-9]/g, '');
   const username = oneLine(d.username, 40), password = String(d.password || '');
-  const row = code && await db.prepare("SELECT r.code_hash, r.user_id FROM reset_codes r JOIN users u ON u.id = r.user_id WHERE r.code_hash = ? AND r.expires_at > datetime('now') AND u.username = ?").bind(await sha256(code), username).first();
+  const row = code && await db.prepare("SELECT r.code_hash, r.user_id FROM reset_codes r JOIN users u ON u.id = r.user_id WHERE r.code_hash = ? AND r.expires_at > datetime('now') AND u.username = ? COLLATE NOCASE").bind(await sha256(code), username).first();
   if (!row) { await noteFailure(db, ip); return json({ ok: false, error: 'That reset code and username do not match, or the code has expired.' }, 401); }
   if (password.length < 10 || password.length > 200) return json({ ok: false, error: 'Use a password of 10 characters or more.' }, 400);
   const { salt, hash } = await hashPassword(password);
@@ -223,7 +223,7 @@ async function handleResetText(req, db, env) {
   const username = oneLine(d.username, 40);
   const done = json({ ok: true, message: 'If that is the owner\'s username, a reset code is on its way to the owner\'s cell by text. It works for 15 minutes.' });
   await noteFailure(db, ip); // counts toward the sign-in limit, so this cannot be used to flood texts
-  const u = username && await db.prepare('SELECT id FROM users WHERE username = ? AND id = (SELECT MIN(id) FROM users)').bind(username).first();
+  const u = username && await db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id = (SELECT MIN(id) FROM users)').bind(username).first();
   if (!u) return done;
   const recent = await db.prepare("SELECT COUNT(*) AS n FROM reset_codes WHERE user_id = ? AND expires_at > datetime('now', '+10 minutes')").bind(u.id).first();
   if (recent && recent.n) return done; // one code at a time
@@ -1889,7 +1889,7 @@ async function api(req, db, user, parts, url, env, context) {
       const name = oneLine(body.name, 60), username = oneLine(body.username, 40), pw = String(body.password || '');
       if (!name || !/^[A-Za-z0-9._@-]{3,40}$/.test(username)) return json({ ok: false, error: 'Add a name and a username of 3 to 40 letters or numbers.' }, 400);
       if (pw.length < 10 || pw.length > 200) return json({ ok: false, error: 'Use a password of 10 characters or more.' }, 400);
-      if (await db.prepare('SELECT id FROM users WHERE username = ?').bind(username).first()) return json({ ok: false, error: 'That username is taken.' }, 400);
+      if (await db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').bind(username).first()) return json({ ok: false, error: 'That username is taken.' }, 400);
       const { salt, hash } = await hashPassword(pw);
       await db.prepare('INSERT INTO users (username, name, pass_hash, salt, role) VALUES (?, ?, ?, ?, ?)').bind(username, name, hash, salt, ROLES.includes(body.role) ? body.role : 'tech').run();
       return json({ ok: true });
