@@ -72,7 +72,7 @@ async function newSession(db, userId) {
   return token;
 }
 
-const MAIL_ADDR = 'crm@jjcoastalcomplete.pro';
+const MAIL_ADDR = 'crm@in.jjcoastalcomplete.pro';
 // The instant email feed and the Gmail check can both log one reply: show it once.
 function dedupeEmails(list) {
   const seen = [];
