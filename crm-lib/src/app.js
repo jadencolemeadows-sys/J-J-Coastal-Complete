@@ -1455,7 +1455,12 @@
         }).join('') : '<p class="muted">Nobody is clocked in right now.</p>') + '</section>' +
         '<section class="card list"><h2>Jobs today</h2>' + (d.jobs.map(function (j) { var loc = jobLoc(j); return '<div class="row"><div class="row-main"><a href="#/job/' + j.id + '"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b></a><span class="sub">' + esc([j.assigned_name, j.contact_name, loc].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + (loc ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(mapsDir(loc)) + '">Directions</a>' : '') + '</div></div>'; }).join('') || '<p class="muted">No jobs on the schedule today.</p>') + '</section>';
       document.getElementById('tmref').addEventListener('click', function () { teamMap().catch(fail); });
-      var im = document.getElementById('tmimg'); im.addEventListener('error', function () { im.hidden = true; document.getElementById('tmkey').textContent = 'The map shows once Google is connected in Settings and a job this week has an address.'; });
+      var im = document.getElementById('tmimg'); im.addEventListener('error', function () {
+        var first = d.jobs.map(jobLoc).filter(Boolean)[0] || '516 129th Ave E, Madeira Beach, FL 33708';
+        var f = document.createElement('iframe'); f.className = 'map bigmap'; f.loading = 'lazy'; f.title = 'Map'; f.referrerPolicy = 'no-referrer-when-downgrade';
+        f.src = 'https://www.google.com/maps?q=' + encodeURIComponent(first) + '&z=11&output=embed'; im.replaceWith(f);
+        document.getElementById('tmkey').textContent = 'Showing ' + (d.jobs.length ? 'the first job today' : 'home base') + '. The pin map of every job and tech turns on once Maps Static API is enabled in Google Cloud.';
+      });
     });
   }
   var geoWatch = null, geoLast = 0;

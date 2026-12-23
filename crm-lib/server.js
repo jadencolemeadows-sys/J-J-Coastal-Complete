@@ -1063,6 +1063,7 @@ async function api(req, db, user, parts, url, env, context) {
           for (const pl of t.data.places || []) {
             const lat = pl.location && pl.location.latitude, lon = pl.location && pl.location.longitude;
             if (lat == null || !inRings(lon, lat, county.rings) || pl.businessStatus === 'CLOSED_PERMANENTLY') continue;
+            if (RETAIL_SKIP[q] && (pl.types || []).some((ty) => RETAIL_SKIP[q].test(ty))) continue; // a plant search should not bring back stores and restaurants
             const nm = oneLine(pl.displayName && pl.displayName.text, 120), key2 = nm.toLowerCase().replace(/[^a-z0-9]/g, '');
             if (!nm || names.has(key2)) continue; names.add(key2);
             results.push({ name: nm, address: oneLine(pl.formattedAddress, 200), phone: oneLine(pl.nationalPhoneNumber, 40), email: '', website: oneLine(pl.websiteUri, 200), category: label, lat, lon, source: 'Google' });
@@ -2401,6 +2402,8 @@ function countyRings(topo, fips) {
 }
 function inRing(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
 function inRings(x, y, polys) { return polys.some((p) => p.length && inRing(x, y, p[0]) && !p.slice(1).some((h) => inRing(x, y, h))); }
+const RETAIL_TYPES = /^(restaurant|cafe|coffee_shop|bakery|bar|meal_takeaway|meal_delivery|fast_food_restaurant|.*_restaurant|supermarket|grocery_store|convenience_store|food_store|market|liquor_store|department_store|discount_store|shopping_mall|clothing_store|gas_station)$/;
+const RETAIL_SKIP = { 'food processing plant': RETAIL_TYPES, 'manufacturing plant': RETAIL_TYPES, 'truck and fleet service': /^(restaurant|cafe|.*_restaurant|supermarket|grocery_store|convenience_store)$/ };
 const tagHas = (t, k, re) => t[k] != null && re.test(t[k]);
 const STATE_NAMES = { '12': 'Florida', '01': 'Alabama', '13': 'Georgia', '45': 'South Carolina', '37': 'North Carolina', '47': 'Tennessee', '28': 'Mississippi', '22': 'Louisiana', '48': 'Texas', '30': 'Montana', '16': 'Idaho', '56': 'Wyoming' };
 const SCAN_CATS = {
