@@ -230,3 +230,8 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .dctl{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.3rem}.dctl select,.dctl input{min-height:36px;width:auto;flex:1 1 7rem}
 .ev.js-paid{background:#e2f3e7;color:var(--green)}
 .card .bar .acts{display:flex;gap:.4rem;flex-wrap:wrap}
+/* Projects and Potential Clients (Dec 23) */
+.pjitem{border-bottom:1px solid var(--line)}.pjitem:last-child{border-bottom:0}.pjitem .row{border-bottom:0}
+.pjdraft{display:flex;flex-direction:column;gap:.2rem;background:#f7f9fa;border-radius:8px;padding:.55rem .7rem;margin:0 0 .75rem}
+.pjdraft details summary{cursor:pointer;font-size:.9rem;color:var(--teal)}.pjdraft .pre{white-space:pre-wrap;font-size:.9rem;margin:.4rem 0}
+.pre{white-space:pre-wrap}

@@ -160,7 +160,7 @@
     ['contacts', [['leads', 'Leads', '#/leads'], ['customers', 'Customers', '#/customers'], ['all', 'Everyone', '#/all']]],
     ['jobs', [['jobs', 'Jobs', '#/jobs'], ['quotes', 'Quotes', '#/quotes'], ['plans', 'Plans', '#/plans'], ['dispatch', 'Dispatch', '#/dispatch']]],
     ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports'], ['pricebook', 'Price book', '#/pricebook']]],
-    ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails']]],
+    ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails'], ['projects', 'Projects and Potential Clients', '#/emails/projects']]],
     ['marketing', [['addleads', 'Find leads', '#/addleads'], ['ads', 'Facebook ads', '#/ads']]],
     ['team', [['tracker', 'Job tracker', '#/tracker'], ['time', 'Timesheets', '#/time'], ['map', 'Map and GPS', '#/map']]]
   ];
@@ -329,7 +329,7 @@
         return '<button class="chip' + (c.status === s[0] ? ' on' : '') + '" data-st="' + s[0] + '">' + s[1] + '</button>';
       }).join('') + '</div>' : '';
       view.innerHTML =
-        '<div class="bar"><h1>' + (c.urgent ? '<span class="urgent">URGENT</span> ' : '') + esc(c.name) + '</h1><a class="btn sm" href="#/contact/' + c.id + '/edit">Edit</a></div>' +
+        '<div class="bar"><h1>' + (c.urgent ? '<span class="urgent">URGENT</span> ' : '') + esc(c.name) + '</h1><span class="acts">' + (ME.role !== 'tech' ? '<button class="btn sm" id="projtog">' + (c.project ? 'In Projects ✓' : 'Add to Projects') + '</button>' : '') + '<a class="btn sm" href="#/contact/' + c.id + '/edit">Edit</a></span></div>' +
         '<section class="card">' +
         '<p class="kv">' + (c.kind === 'lead' ? '<span class="pill st-' + esc(c.status) + '">' + esc(label(LEAD_ST, c.status)) + ' lead</span>' : '<span class="pill cust">Customer</span>') +
         ' ' + bizTag(c.business) + (c.service ? ' <span class="pill">' + esc(c.service) + '</span>' : '') + (c.source ? ' <span class="muted small">from ' + esc(c.source) + '</span>' : '') + '</p>' +
@@ -367,6 +367,7 @@
         put({ sms_opt_in: oi.checked ? 1 : null, sms_opt_source: how }, oi.checked ? 'Marked as agreed to texts' : 'Unmarked');
       });
       var tp = document.getElementById('topipe'); if (tp) tp.addEventListener('click', function () { put({ status: 'contacted' }, 'On the pipeline'); });
+      var pjt = document.getElementById('projtog'); if (pjt) pjt.addEventListener('click', function () { pjt.disabled = true; api('contacts/' + c.id + '/project', { method: 'PUT', body: { on: !c.project } }).then(function () { toast(c.project ? 'Taken out of Projects' : 'Added to Projects and Potential Clients'); route(); }).catch(function (e) { pjt.disabled = false; fail(e); }); });
       var mq = document.getElementById('mkq'); if (mq) mq.addEventListener('click', function () { mq.disabled = true; makeQuote({ contact_id: c.id }).catch(function (e) { mq.disabled = false; fail(e); }); });
       function getPortal() { return d.portal ? Promise.resolve(d.portal) : api('contacts/' + c.id + '/portal', { method: 'POST' }).then(function (r) { d.portal = r.token; return r.token; }); }
       var pmsg = function (tok) { return 'Hi ' + String(c.name).split(' ')[0] + ', here is your own page with J&J. You can see your quotes, visits and invoices, and ask us for new work: ' + portalLink(tok) + '\n\nThank you,\nJaden'; };
@@ -2076,10 +2077,11 @@
   var MAIL_KIND = { email_out: 'Sent', email_in: 'Reply', auto_reply: 'Auto-reply', bounce: 'Bounced' };
   function emails(v, q) {
     if (COLD_F.indexOf(v) >= 0) return coldEmails(v === 'cold' ? 'all' : v, q);
+    if (v === 'projects') return projectMail(q);
     setTab('emails'); v = ['talk', 'all', 'unfiled', 'replies'].indexOf(v) >= 0 ? v : 'talk';
     return api('emails?view=' + v + (q ? '&q=' + encodeURIComponent(q) : '')).then(function (d) {
       var c = d.counts;
-      var tabs = '<div class="chips">' + [['talk', 'Conversations'], ['replies', 'Replies'], ['all', 'All mail'], ['unfiled', 'Not filed' + (c.unfiled ? ' (' + c.unfiled + ')' : '')], ['cold', 'Cold emails']].map(function (s) {
+      var tabs = '<div class="chips">' + [['projects', 'Projects and Potential Clients'], ['talk', 'Conversations'], ['replies', 'Replies'], ['all', 'All mail'], ['unfiled', 'Not filed' + (c.unfiled ? ' (' + c.unfiled + ')' : '')], ['cold', 'Cold emails']].map(function (s) {
         return '<a class="chip' + (v === s[0] ? ' on' : '') + '" href="#/emails/' + s[0] + '">' + esc(s[1]) + '</a>'; }).join('') + '</div>';
       var body = '';
       if (v === 'unfiled') {
@@ -2128,6 +2130,37 @@
           });
         });
       });
+    });
+  }
+
+  // ---------- Projects and Potential Clients: plant and project leads with their emails ----------
+  var PJ_ST = { replied: 'They wrote back', sent: 'Emailed', ready: 'Email ready to send', noemail: 'Not emailed yet', call: 'Call them', bounced: 'Email bounced' };
+  function projectMail(q, f) {
+    setTab('projects'); f = f || 'all';
+    return api('emails?view=projects' + (q ? '&q=' + encodeURIComponent(q) : '')).then(function (d) {
+      var c = d.pcounts, list = f === 'all' ? d.projects : d.projects.filter(function (r) { return r.state === f; });
+      view.innerHTML = '<div class="bar"><h1>Projects and Potential Clients</h1><a class="btn sm" href="#/emails">All email</a></div>' +
+        '<div class="stats">' + [['all', 'Projects and clients'], ['replied', 'Wrote back'], ['sent', 'Emailed'], ['ready', 'Ready to email']].map(function (s) {
+          return '<a class="stat" href="#" data-pf="' + s[0] + '"><b>' + (c[s[0]] || 0) + '</b><span>' + s[1] + '</span></a>'; }).join('') + '</div>' +
+        '<form class="search"><input type="search" name="q" placeholder="Search company, project or email" value="' + esc(q || '') + '"></form>' +
+        '<div class="chips">' + [['all', 'All'], ['replied', 'Wrote back'], ['sent', 'Emailed'], ['ready', 'Ready to email'], ['call', 'Call them'], ['bounced', 'Bounced']].map(function (s) {
+          return '<a class="chip' + (f === s[0] ? ' on' : '') + '" href="#" data-pf="' + s[0] + '">' + s[1] + (c[s[0]] && s[0] !== 'all' ? ' (' + c[s[0]] + ')' : '') + '</a>'; }).join('') + '</div>' +
+        '<section class="card list">' + (list.map(function (r) {
+          var dr = r.draft;
+          var drHtml = dr ? '<div class="pjdraft"><span class="sub"><b>Email ready:</b> ' + esc(dr.subject || '(no subject)') + '</span><span class="sub">To ' + esc(dr.to || '') + (r.follow_up ? ' · Follow up ' + esc(nice(r.follow_up)) : '') + '</span>' +
+            '<details><summary>Read the email</summary><p class="pre">' + esc(dr.body || '') + '</p></details>' +
+            '<div class="mailacts">' + (dr.url ? '<a class="btn sm solid" href="' + esc(dr.url) + '" target="_blank" rel="noopener">Open in Gmail to send</a>' : '') + '<button class="btn sm" data-dsent="' + dr.id + '">I sent it</button></div></div>' : '';
+          return '<div class="pjitem"><a class="row" href="#/contact/' + r.id + '"><div class="row-main"><b>' + esc(r.company && r.company !== r.name ? r.company : r.name) + '</b>' +
+            (r.company && r.company !== r.name ? '<span class="sub">' + esc(r.name) + '</span>' : '') +
+            (r.project ? '<span class="sub clip">' + esc(r.project) + '</span>' : '') +
+            (r.subject ? '<span class="sub clip">' + esc((r.replies ? 'Last email: ' : 'Sent: ') + r.subject) + '</span>' : '') + '</div>' +
+            '<div class="row-side"><span class="pill em-' + (r.state === 'replied' ? 'replied' : r.state === 'bounced' ? 'bounced' : r.state === 'sent' ? 'sent' : 'not_sent') + '">' + esc(PJ_ST[r.state]) + '</span>' +
+            (r.last_at ? '<span class="sub">' + esc(when(r.last_at)) + '</span>' : '') + bizTag(r.business) + '</div></a>' + drHtml + '</div>';
+        }).join('') || '<p class="muted">Nothing here yet.</p>') + '</section>' +
+        '<p class="muted small pad">Plant and project leads live here with every email you send them and every reply. New project leads land here on their own; open any contact and tap "Add to Projects" to put it here.</p>';
+      view.querySelector('.search').addEventListener('submit', function (e) { e.preventDefault(); projectMail(e.target.q.value.trim(), f).catch(fail); });
+      [].forEach.call(view.querySelectorAll('[data-pf]'), function (a) { a.addEventListener('click', function (e) { e.preventDefault(); projectMail(q, a.getAttribute('data-pf')).catch(fail); }); });
+      [].forEach.call(view.querySelectorAll('[data-dsent]'), function (b) { b.addEventListener('click', function () { b.disabled = true; api('mail/drafts/' + b.getAttribute('data-dsent'), { method: 'POST', body: { status: 'sent' } }).then(function () { toast('Marked sent. Your email check files it on the contact.'); projectMail(q, f); }).catch(function (e) { b.disabled = false; fail(e); }); }); });
     });
   }
 

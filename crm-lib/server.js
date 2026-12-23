@@ -250,7 +250,7 @@ function newResetCode() {
 }
 
 // ---------- data API (signed in only) ----------
-const CONTACT_COLS = 'id, kind, status, won_at, sms_opt_in, sms_opt_at, sms_opt_source, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at';
+const CONTACT_COLS = 'id, kind, status, won_at, sms_opt_in, sms_opt_at, sms_opt_source, name, company, phone, email, address, service, business, source, urgent, follow_up, details, created_at, updated_at, project';
 const JOB_COLS = 'j.id, j.contact_id, j.title, j.service, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, j.business, j.follow_up, j.details, j.checklist, j.assigned_to, (SELECT name FROM users WHERE id = j.assigned_to) AS assigned_name, j.enroute_at, j.enroute_by, (SELECT COALESCE(name, username) FROM users WHERE id = j.enroute_by) AS enroute_name, j.arrived_at, j.eta_min, j.eta_mi, j.eta_src, j.eta_calc_at, j.geo_lat, j.geo_lng, j.created_at, j.updated_at, c.name AS contact_name, c.company AS contact_company, c.phone AS contact_phone, c.email AS contact_email, c.address AS contact_address';
 
 function contactFields(d, partial) {

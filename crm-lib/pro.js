@@ -11,10 +11,13 @@ export const PRO_SCHEMA = [
   "CREATE TABLE IF NOT EXISTS mail_unfiled (id INTEGER PRIMARY KEY, ext_id TEXT UNIQUE, account TEXT, direction TEXT NOT NULL DEFAULT 'in', addr TEXT, name TEXT, subject TEXT, body TEXT, url TEXT, sent_at TEXT, status TEXT NOT NULL DEFAULT 'new', contact_id INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')))",
   "CREATE INDEX IF NOT EXISTS notes_kind ON notes(kind, created_at)",
   "CREATE TABLE IF NOT EXISTS agreements (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, title TEXT NOT NULL, business TEXT, service TEXT, price REAL NOT NULL DEFAULT 0, bill_every TEXT NOT NULL DEFAULT 'month', visit_every TEXT NOT NULL DEFAULT 'month', visit_hours REAL, start_time TEXT, location TEXT, details TEXT, start_date TEXT NOT NULL, end_date TEXT, next_visit TEXT, next_bill TEXT, auto_invoice INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
+  "CREATE TABLE IF NOT EXISTS mail_drafts (id INTEGER PRIMARY KEY, contact_id INTEGER NOT NULL, draft_id TEXT UNIQUE, account TEXT, to_addr TEXT, subject TEXT, body TEXT, url TEXT, status TEXT NOT NULL DEFAULT 'ready', created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
   "CREATE TABLE IF NOT EXISTS price_items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'service', unit TEXT, price REAL NOT NULL DEFAULT 0, cost REAL, trade TEXT, details TEXT, active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')))",
 ];
 // Columns added to older tables (each runs once; "duplicate column" errors are fine).
-export const PRO_ALTERS = ['ALTER TABLE jobs ADD COLUMN agreement_id INTEGER', 'ALTER TABLE invoices ADD COLUMN agreement_id INTEGER'];
+export const PRO_ALTERS = ['ALTER TABLE jobs ADD COLUMN agreement_id INTEGER', 'ALTER TABLE invoices ADD COLUMN agreement_id INTEGER', 'ALTER TABLE contacts ADD COLUMN project INTEGER NOT NULL DEFAULT 0'];
+// Leads that come from a project search go in "Projects and Potential Clients" on their own.
+const PROJECT_AUTO = "UPDATE contacts SET project = 1 WHERE project = 0 AND (source = 'Agent project search' OR source LIKE 'Expansion search%' OR source LIKE 'Project%')";
 
 const EMAIL_KINDS = "('email_out','email_in','auto_reply','bounce')";
 const PERIODS = { week: ['days', 7, 52 / 12, 'Weekly'], '2weeks': ['days', 14, 26 / 12, 'Every 2 weeks'], month: ['months', 1, 1, 'Monthly'], quarter: ['months', 3, 1 / 3, 'Every 3 months'], '6months': ['months', 6, 1 / 6, 'Every 6 months'], year: ['months', 12, 1 / 12, 'Yearly'] };
@@ -145,10 +148,62 @@ export async function proApi(ctx) {
   const id = idStr && /^\d+$/.test(idStr) ? Number(idStr) : null;
   const deny = () => json({ ok: false, error: 'Your login cannot open this. Ask Jaden.' }, 403);
   const names = ['emails', 'mail', 'agreements', 'pricebook', 'dispatch', 'calfeed', 'funnel'];
-  if (!names.includes(res)) return null;
+  if (!names.includes(res) && !(res === 'contacts' && id && sub === 'project')) return null;
   if (isTech && res !== 'dispatch') return deny();
   await ensureSchema(db);
   const body = ctx.body || {};
+
+  // ----- Put a contact in or take it out of "Projects and Potential Clients" -----
+  if (res === 'contacts' && sub === 'project' && m === 'PUT') {
+    await db.prepare("UPDATE contacts SET project = ?, updated_at = datetime('now') WHERE id = ?").bind(body.on ? 1 : 0, id).run();
+    return json({ ok: true, project: body.on ? 1 : 0 });
+  }
+
+  // ----- A saved email draft: mark it sent or set it aside -----
+  if (res === 'mail' && idStr === 'drafts' && parts[2] && /^\d+$/.test(parts[2]) && m === 'POST') {
+    const st = body.status === 'sent' ? 'sent' : 'dropped';
+    await db.prepare("UPDATE mail_drafts SET status = ?, updated_at = datetime('now') WHERE id = ?").bind(st, Number(parts[2])).run();
+    return json({ ok: true });
+  }
+
+  // ----- Projects and Potential Clients: every plant and project lead, with its email trail -----
+  if (res === 'emails' && m === 'GET' && url.searchParams.get('view') === 'projects') {
+    await db.prepare(PROJECT_AUTO).run().catch(() => {});
+    const q = oneLine(url.searchParams.get('q'), 80).replace(/[%_]/g, '');
+    const like = q ? `%${q}%` : null;
+    const [rows, unf] = await db.batch([
+      db.prepare(`SELECT c.id, c.name, c.company, c.email, c.phone, c.status, c.kind, c.urgent, c.business, c.source, c.details, c.follow_up,
+          (SELECT MAX(created_at) FROM notes n WHERE n.contact_id = c.id AND n.kind IN ${EMAIL_KINDS}) AS last_at,
+          (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_in') AS ins,
+          (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out') AS outs,
+          (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'bounce') AS bounces,
+          (SELECT body FROM notes n WHERE n.contact_id = c.id AND n.kind IN ${EMAIL_KINDS} ORDER BY n.created_at DESC LIMIT 1) AS last_body,
+          (SELECT body FROM notes n WHERE n.contact_id = c.id AND n.kind = 'agent_find' ORDER BY n.id DESC LIMIT 1) AS find,
+          (SELECT json_object('id', d.id, 'to', d.to_addr, 'subject', d.subject, 'body', d.body, 'url', d.url, 'at', d.updated_at, 'sent', (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out' AND n.created_at >= d.created_at)) FROM mail_drafts d WHERE d.contact_id = c.id AND d.status = 'ready' ORDER BY d.id DESC LIMIT 1) AS draft
+        FROM contacts c WHERE c.project = 1 AND (?1 IS NULL OR c.name LIKE ?1 OR c.company LIKE ?1 OR c.email LIKE ?1 OR c.details LIKE ?1)
+        ORDER BY (ins > 0) DESC, (draft IS NOT NULL) DESC, last_at DESC, c.urgent DESC, c.id DESC LIMIT 300`).bind(like),
+      db.prepare("SELECT COUNT(*) AS n FROM mail_unfiled WHERE status = 'new'"),
+    ]);
+    const projOf = (r) => {
+      const f = (r.find || '').split('\n')[0].replace(/^Project found by the agent:\s*/, '');
+      if (f) return f;
+      const m1 = /Project: ([^·\n]+)/.exec(r.details || '');
+      if (m1 && !/^none found/i.test(m1[1].trim())) return m1[1].trim();
+      const m2 = /Offer: ([^\n]+)/.exec(r.details || '') || /Offer: ([^\n]+)/.exec(r.find || '');
+      if (m2) return 'Offer: ' + m2[1].trim();
+      const lines = String(r.details || '').split('\n').filter((x) => x && !/^Vetted Dec/.test(x));
+      return (lines[0] || '').split(' · ').slice(0, 2).join(' · ');
+    };
+    const list = rows.results.map((r) => { let dr = null; try { dr = r.draft ? JSON.parse(r.draft) : null; } catch {} if (dr && dr.sent) dr = null; return {
+      draft: dr,
+      id: r.id, name: r.name, company: r.company, email: r.email, phone: r.phone, status: r.status, business: r.business, follow_up: r.follow_up,
+      project: projOf(r).slice(0, 200), last_at: r.last_at, replies: r.ins, sent: r.outs, bounced: r.bounces,
+      subject: subjectOf(r.last_body), snippet: r.last_body ? snippetOf(r.last_body) : '',
+      state: r.ins ? 'replied' : r.bounces && !r.outs ? 'bounced' : dr ? 'ready' : r.outs ? 'sent' : r.email ? 'noemail' : 'call',
+    }; });
+    const cnt = list.reduce((a, r) => { a[r.state] = (a[r.state] || 0) + 1; return a; }, { all: list.length });
+    return json({ ok: true, view: 'projects', projects: list, pcounts: cnt, counts: { unfiled: unf.results[0].n } });
+  }
 
   // ----- Emails page: conversations, all mail, not filed, cold emails -----
   if (res === 'emails' && m === 'GET' && url.searchParams.get('view')) {
@@ -162,12 +217,12 @@ export async function proApi(ctx) {
         WHERE (?1 IS NULL OR c.name LIKE ?1 OR c.company LIKE ?1 OR c.email LIKE ?1 OR x.body LIKE ?1)
         ORDER BY x.last_at DESC LIMIT 400`).bind(like),
       db.prepare("SELECT id, account, direction, addr, name, subject, substr(body, 1, 600) AS body, url, sent_at FROM mail_unfiled WHERE status = 'new' AND (?1 IS NULL OR addr LIKE ?1 OR name LIKE ?1 OR subject LIKE ?1) ORDER BY sent_at DESC LIMIT 200").bind(like),
-      db.prepare(`SELECT (SELECT COUNT(*) FROM mail_unfiled WHERE status = 'new') AS unfiled, (SELECT COUNT(*) FROM notes WHERE kind IN ${EMAIL_KINDS}) AS mail`),
+      db.prepare(`SELECT (SELECT COUNT(*) FROM mail_unfiled WHERE status = 'new') AS unfiled, (SELECT COUNT(*) FROM notes WHERE kind IN ${EMAIL_KINDS}) AS mail, (SELECT COUNT(*) FROM contacts WHERE project = 1) AS projects`),
     ]);
     const all = convs.results.map((r) => ({ id: r.id, name: r.name, company: r.company, email: r.email, kind: r.kind, status: r.status, business: r.business, cold: r.source === 'Intro email', last_at: r.last_at, last_kind: r.last_kind, subject: subjectOf(r.last_body), party: partyOf(r.last_body), snippet: r.last_kind === 'bounce' || r.last_kind === 'auto_reply' ? r.last_body.slice(0, 160) : snippetOf(r.last_body), count: r.cnt, replies: r.ins }));
     // Conversations: anyone who wrote back, plus every customer and non-cold contact. Cold emails with no reply have their own tab.
     const talk = all.filter((r) => r.replies > 0 || !r.cold || r.kind === 'customer');
-    const c = { talk: talk.length, unfiled: counts.results[0].unfiled, replies: all.filter((r) => r.replies > 0).length, mail: counts.results[0].mail };
+    const c = { talk: talk.length, unfiled: counts.results[0].unfiled, replies: all.filter((r) => r.replies > 0).length, mail: counts.results[0].mail, projects: counts.results[0].projects };
     if (view === 'unfiled') return json({ ok: true, view, counts: c, unfiled: unf.results });
     if (view === 'replies') return json({ ok: true, view, counts: c, convs: all.filter((r) => r.replies > 0) });
     if (view === 'all') {
