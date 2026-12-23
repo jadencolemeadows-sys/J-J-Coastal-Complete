@@ -10,6 +10,7 @@ import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
 import { processInbox, mailStatus } from './mailin.js';
 import { proApi, reconcile, reconcileStmts, runAgreements, calendarFeed } from './pro.js';
+import { agentRoute, agentApi } from './agent.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -136,7 +137,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js?v=${APP_VER}"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Job tracker</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/agent" data-tab="agent">Agent</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Job tracker</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
 const attr = (v) => String(v).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // The app page carries who is signed in and the pipeline names, so the first screen needs no extra round trips.
 const APP_HTML = (boot) => `${head('J&J CRM')}<body data-boot="${attr(JSON.stringify(boot || {}))}"><div id="app">
@@ -321,6 +322,7 @@ async function api(req, db, user, parts, url, env, context) {
   if (pro) return pro;
 
   if (res === 'me' && m === 'GET') return json({ ok: true, user: { id: user.id, username: user.username, name: user.name, role } });
+  if (res === 'agent') return agentApi(db, parts, m, body, role);
 
   if (res === 'logout' && m === 'POST') {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(user.token_hash).run();
@@ -2562,6 +2564,8 @@ export async function handle(context) {
     const n = await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0);
     return json({ ok: true, n });
   }
+  // The Google Cloud business agent (morning report + project search). Off until its account is saved in settings.
+  if (path.startsWith('/agent/')) return agentRoute(req, db, env, path, (msg) => notifyOffice(db, env, msg));
   const isApi = path.startsWith('/api/');
   if (isApi && req.method !== 'GET' && req.headers.get('X-CRM') !== '1') return json({ ok: false, error: 'Bad request' }, 400);
   if (path === '/api/login' && req.method === 'POST') return handleLogin(req, db);
