@@ -1708,7 +1708,7 @@ async function api(req, db, user, parts, url, env, context) {
         if (!open || open.job_id !== id) stmts.push(db.prepare("INSERT INTO time_entries (job_id, user_id, note) VALUES (?, ?, 'Drive')").bind(id, user.id));
         stmts.push(db.prepare("UPDATE jobs SET enroute_at = datetime('now'), enroute_by = ?, arrived_at = NULL, eta_min = NULL, eta_mi = NULL, eta_src = NULL, eta_calc_at = NULL, updated_at = datetime('now') WHERE id = ?").bind(user.id, id));
         await db.batch(stmts);
-        await geocodeJob(db, jb);
+        await geocodeJob(db, jb, env);
         const u = await db.prepare('SELECT loc_consent_at FROM users WHERE id = ?').bind(user.id).first();
         return json({ ok: true, needs_consent: !(u && u.loc_consent_at) });
       }
@@ -2714,7 +2714,7 @@ function roughEta(km) {
   const mph = mi > 20 ? 50 : mi > 6 ? 38 : 28;
   return { min: Math.max(1, Math.round(mi / mph * 60 + 3)), mi: Math.round(mi * 10) / 10 };
 }
-async function geocodeJob(db, j) {
+async function geocodeJob(db, j, env) {
   const addr = String(j.location || j.contact_address || '').trim();
   if (!addr) return null;
   if (j.geo_lat != null && j.geo_for === addr) return { lat: j.geo_lat, lng: j.geo_lng };
@@ -2729,6 +2729,8 @@ async function geocodeJob(db, j) {
     const mt = d && d.result && d.result.addressMatches && d.result.addressMatches[0];
     if (mt && mt.coordinates) hit = { lat: Number(mt.coordinates.y), lng: Number(mt.coordinates.x) };
   } catch {}
+  // Census missed it: Google finds it, once the Google key is saved.
+  if (!hit && env) { const g = await geocodeText(db, env, addr).catch(() => null); if (g) hit = { lat: g.lat, lng: g.lng }; }
   await db.prepare('UPDATE jobs SET geo_lat = ?, geo_lng = ?, geo_for = ? WHERE id = ?').bind(hit ? hit.lat : null, hit ? hit.lng : null, addr, j.id).run();
   return hit;
 }
@@ -2758,7 +2760,7 @@ async function googleDrive(db, env, from, to) {
 async function updateEta(db, env, jobId, userId, lat, lng) {
   const j = await db.prepare(`SELECT ${JOB_COLS}, j.geo_for FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.id = ?`).bind(jobId).first();
   if (!j || !j.enroute_at || j.arrived_at || j.enroute_by !== userId) return;
-  const to = await geocodeJob(db, j);
+  const to = await geocodeJob(db, j, env);
   if (!to) return;
   const km = kmBetween(lat, lng, to.lat, to.lng);
   if (km < 0.15) {
