@@ -140,7 +140,13 @@ async function runAI(env, est, files) {
     const content = [{ type: 'text', text }].concat(imgs.slice(0, 4).map((f) => ({ type: 'image_url', image_url: { url: f.data } })));
     const out = await env.AI.run(VISION, { messages: [{ role: 'system', content: sys }, { role: 'user', content }], max_tokens: 3500, temperature: 0.2, response_format: { type: 'json_object' } });
     return { result: cleanResult(parseOut(out)), model: VISION };
-  } catch (e) { /* fall back below */ }
+  } catch (e) { /* try the other image input shape below */ }
+  if (imgs.length) {
+    try {
+      const out = await env.AI.run(VISION, { messages: [{ role: 'system', content: sys }, { role: 'user', content: text + '\n(The first photo is attached.)' }], image: imgs[0].data, max_tokens: 3500, temperature: 0.2 });
+      return { result: cleanResult(parseOut(out)), model: VISION };
+    } catch (e) { /* fall back below */ }
+  }
   // 2) describe each photo, then a text model writes the takeoff.
   let desc = '';
   for (const f of imgs.slice(0, 4)) {
