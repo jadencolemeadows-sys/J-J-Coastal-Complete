@@ -20,6 +20,8 @@ import urllib.error
 import urllib.request
 
 CRM_URL = os.environ.get("CRM_URL", "https://crm.jjcoastalcomplete.pro/crm").rstrip("/")
+# Until the agent code is merged into the live CRM, its routes only exist on the preview copy (same database).
+CRM_FALLBACK = os.environ.get("CRM_FALLBACK", "https://crm-agent.j-j-coastal-complete.pages.dev/crm").rstrip("/")
 AUDIENCE = "jj-crm-agent"
 PROJECT = os.environ.get("GCP_PROJECT") or os.environ.get("GOOGLE_CLOUD_PROJECT", "jj-crm-518218")
 LOCATION = os.environ.get("GEMINI_LOCATION", "global")
@@ -79,7 +81,7 @@ def crm(path, body=None):
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.loads(r.read().decode())
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"CRM {path} answered {e.code}: {e.read()[:300]!r}")
+        raise RuntimeError(f"CRM {path} answered {e.code}: {e.read()[:300]!r}") from None
 
 
 # ---------- Gemini ----------
@@ -324,7 +326,15 @@ Data:
 
 def main():
     today = dt.datetime.now(dt.timezone(dt.timedelta(hours=-5))).date()  # Florida (EST); fine for a once-a-day run
-    snap = crm("/agent/snapshot")
+    global CRM_URL
+    try:
+        snap = crm("/agent/snapshot")
+    except RuntimeError as e:
+        if " 404" not in str(e) or not CRM_FALLBACK:
+            raise
+        log("live CRM has no agent routes yet; using", CRM_FALLBACK)
+        CRM_URL = CRM_FALLBACK
+        snap = crm("/agent/snapshot")
     log("snapshot ok:", len(json.dumps(snap)), "bytes")
     finds, queries, raw = [], [], 0
     search_note = "skipped"
