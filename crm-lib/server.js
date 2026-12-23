@@ -669,6 +669,22 @@ async function api(req, db, user, parts, url, env, context) {
       return json({ ok: true, tracking: true });
     }
   }
+  // One list of every connection and whether it is set up. Reads saved settings only (no outside calls).
+  if (res === 'connections' && m === 'GET') {
+    if (!isOwner) return deny();
+    const r = await db.prepare("SELECT key FROM settings WHERE key IN ('tw_sid','tw_from','stripe_key','meta_token','google_key','mercury_token','review_link') AND value IS NOT NULL AND value <> ''").all();
+    const has = new Set(r.results.map((x) => x.key));
+    const mail = await mailStatus(db);
+    return json({ ok: true, items: [
+      { key: 'email', name: 'Email replies', on: !!mail.last, line: mail.last ? 'Replies land on their lead in seconds.' : 'Replies come in from the Gmail check every 3 hours.', go: '#mailcard' },
+      { key: 'texting', name: 'Texts and calls', on: has.has('tw_sid') && has.has('tw_from'), line: 'Your business number, 727-627-4122.', go: '#twcard' },
+      { key: 'stripe', name: 'Card payments', on: has.has('stripe_key'), line: 'A Pay button on every invoice.', go: '#stripecard' },
+      { key: 'bank', name: 'Bank (Mercury)', on: has.has('mercury_token'), line: 'Balances and deposits, read only.', go: '#/bank' },
+      { key: 'facebook', name: 'Facebook', on: has.has('meta_token'), line: 'Lead forms, page messages and ad numbers.', go: '#metacard' },
+      { key: 'google', name: 'Google Places', on: has.has('google_key'), line: 'Business search, address suggestions, drive times.', go: '#gcard' },
+      { key: 'reviews', name: 'Google reviews', on: has.has('review_link'), line: 'Your review link for happy customers.', go: '#revcard' },
+    ] });
+  }
   if (res === 'mailin') {
     if (!isOwner) return deny();
     if (!idStr && m === 'GET') { await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0); return json({ ok: true, address: MAIL_ADDR, ...(await mailStatus(db)) }); }

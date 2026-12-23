@@ -587,11 +587,28 @@
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/crm/sw.js', { scope: '/crm/' }).catch(function () {});
 
   // Email into the CRM: replies land the moment they arrive (Gmail forwards them to the CRM's address).
+  // Connections at a glance: one row each, one button each.
+  function connCard() {
+    var box = document.getElementById('conncard'); if (!box) return;
+    api('connections').then(function (d) {
+      var left = d.items.filter(function (x) { return !x.on; }).length;
+      box.innerHTML = '<section class="card conn"><h2>Connections</h2><p class="muted small">' + (left ? left + ' still to set up. Each one takes a few minutes.' : 'Everything is connected.') + '</p>' +
+        d.items.map(function (x) {
+          return '<div class="connrow"><span class="dot' + (x.on ? ' on' : '') + '"></span><div class="row-main"><b>' + esc(x.name) + '</b><span class="sub">' + esc(x.line) + '</span></div>' +
+            '<button class="btn sm' + (x.on ? '' : ' solid') + '" data-go="' + esc(x.go) + '">' + (x.on ? 'Manage' : 'Set up') + '</button></div>';
+        }).join('') + '</section>';
+      [].forEach.call(box.querySelectorAll('[data-go]'), function (b) { b.addEventListener('click', function () {
+        var g = b.getAttribute('data-go');
+        if (g.charAt(1) === '/') { location.hash = g; return; }
+        var el = document.querySelector(g); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }); });
+    }).catch(function () { box.innerHTML = ''; });
+  }
   function mailCard() {
     var box = document.getElementById('mailcard'); if (!box) return;
     api('mailin').then(function (d) {
       var live = !!d.last;
-      box.innerHTML = '<section class="card"><h2>Email into the CRM</h2>' +
+      box.innerHTML = '<section class="card" id="mailanchor"><h2>Email into the CRM</h2>' +
         '<p class="small">The CRM\'s email address is <b>' + esc(d.address) + '</b>. Every email that reaches it is filed on the matching lead or customer within seconds, and you get a phone alert for a real reply. Mail from people who are not in the CRM is thrown away.</p>' +
         (d.confirm ? '<div class="notice"><p><b>Gmail sent a forwarding check.</b>' + (d.confirm.code ? ' Your code is <b class="code">' + esc(d.confirm.code) + '</b>.' : ' Open Gmail\'s forwarding settings to finish.') + '</p><p class="muted small">In Gmail, open Settings, then Forwarding and POP/IMAP, and enter the code next to the CRM address. Then press Save Changes.</p><button class="btn sm" id="mailseen">Done, hide this</button></div>' : '') +
         '<p class="kv"><span class="pill ' + (live ? 'cust' : '') + '">' + (live ? 'Working' : 'Waiting for the first email') + '</span>' +
@@ -609,9 +626,10 @@
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
         (tech ? '' : alertsCard()) +
+        (owner ? '<div id="conncard"></div>' : '') +
         (owner ? '<div id="mailcard"></div>' : '') +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
-          '<section class="card"><h2>Google review link</h2><p class="muted small">Used when you ask a customer for a review after a paid job. In your Google Business Profile, tap Ask for reviews and copy the link.</p><form id="revf" class="form"><input name="review_link" maxlength="500" placeholder="https://g.page/r/..." value="' + esc(st.review_link || '') + '"><button class="btn sm" type="submit">Save</button></form></section>' +
+          '<section class="card" id="revcard"><h2>Google review link</h2><p class="muted small">Used when you ask a customer for a review after a paid job. In your Google Business Profile, tap Ask for reviews and copy the link.</p><form id="revf" class="form"><input name="review_link" maxlength="500" placeholder="https://g.page/r/..." value="' + esc(st.review_link || '') + '"><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
           au.map(function (a) { return '<form class="auto form" data-key="' + esc(a.key) + '"><label class="check"><input type="checkbox" name="enabled"' + (a.enabled ? ' checked' : '') + '> <b>' + esc(a.name) + '</b></label><textarea name="template" rows="3" maxlength="600">' + esc(a.template) + '</textarea><button class="btn sm" type="submit">Save</button></form>'; }).join('') + '</section>') +
         (owner ? '<section class="card"><h2>Download your contacts</h2><p class="muted">A spreadsheet file of every lead and customer.</p><a class="btn wide" href="/crm/api/export">Download CSV</a></section>' : '') +
@@ -627,6 +645,7 @@
       });
       hookTextingSettings(); hookStripeSettings(); hookMetaSettings(); hookScoutSettings(); if (!tech) hookAlerts();
       if (owner) mailCard();
+      if (owner) connCard();
       var payf = document.getElementById('payf');
       if (payf) payf.addEventListener('submit', function (e) { e.preventDefault(); api('settings', { method: 'PUT', body: formData(payf) }).then(function () { toast('Saved'); }).catch(fail); });
       if (!tech) api('pipelines').then(function (P) {
@@ -997,7 +1016,7 @@
   function textingSettings() {
     if (ME.role === 'tech') return Promise.resolve('');
     return api('texting').then(function (t) {
-      return '<section class="card"><h2>Texting and calls (Twilio)</h2>' + (t.configured ? '<p>Connected. Business number <b>' + esc(t.from) + '</b>' + (t.forward ? ', calls ring ' + esc(t.forward) : '') + '.</p>' : '<p class="muted small">Paste these from your Twilio account. The Auth Token is stored locked and is never shown again.</p>') +
+      return '<section class="card" id="twcard"><h2>Texting and calls (Twilio)</h2>' + (t.configured ? '<p>Connected. Business number <b>' + esc(t.from) + '</b>' + (t.forward ? ', calls ring ' + esc(t.forward) : '') + '.</p>' : '<p class="muted small">Paste these from your Twilio account. The Auth Token is stored locked and is never shown again.</p>') +
         (ME.role === 'owner' ? '<form id="twf" class="form"><label>Account SID<input name="sid" maxlength="40" autocomplete="off" placeholder="' + (t.sid_end ? 'Saved, ends in ' + esc(t.sid_end) : 'AC...') + '"></label>' +
           '<label>Auth Token<input name="token" type="password" maxlength="64" autocomplete="off" placeholder="' + (t.configured ? 'Saved. Leave empty to keep it.' : '') + '"></label>' +
           '<div class="two"><label>Your Twilio number<input name="from" inputmode="tel" maxlength="20" value="' + esc(t.from) + '" placeholder="727-555-0100"></label><label>Forward calls to (your cell)<input name="forward" inputmode="tel" maxlength="20" value="' + esc(t.forward) + '"></label></div>' +
@@ -1637,7 +1656,7 @@
   function scoutSettings() {
     if (ME.role !== 'owner') return Promise.resolve('');
     return api('scout').then(function (t) {
-      return '<section class="card"><h2>Google Places</h2><p class="muted small">One Google key turns on three things: Scout business search on Add leads, address suggestions as you type, and real drive times on the Job tracker.</p>' + (t.connected ? '<p>Connected. ' + t.used + ' of ' + t.free + ' free Scout searches used this month. Each part stops at Google\'s free monthly amount, so it stays free.</p><button class="btn" id="gkoff">Disconnect Google</button>' :
+      return '<section class="card" id="gcard"><h2>Google Places</h2><p class="muted small">One Google key turns on three things: Scout business search on Add leads, address suggestions as you type, and real drive times on the Job tracker.</p>' + (t.connected ? '<p>Connected. ' + t.used + ' of ' + t.free + ' free Scout searches used this month. Each part stops at Google\'s free monthly amount, so it stays free.</p><button class="btn" id="gkoff">Disconnect Google</button>' :
         '<p class="muted small">Scout uses Google\'s official Places search. Google gives 1,000 searches a month free (each search brings back up to 20 businesses), then charges $35 per 1,000. Scout stops at 1,000.</p>' +
         '<ol class="steps small"><li>Go to console.cloud.google.com and make a project called J&amp;J CRM.</li><li>Open <b>Billing</b> and link a payment method. Google needs one even for the free searches.</li><li>Open <b>APIs and services</b>, then <b>Library</b>, search for <b>Places API (New)</b> and tap <b>Enable</b>. Do the same for <b>Routes API</b>.</li><li>Open <b>Credentials</b>, tap <b>Create credentials</b>, then <b>API key</b>. Tap the key, set <b>API restrictions</b> to Places API (New) and Routes API, and save.</li><li>Copy the key and paste it below.</li></ol>') +
         '<form id="gkf" class="form"><label>Google API key<input name="key" type="password" maxlength="120" autocomplete="off" placeholder="' + (t.connected ? 'Saved. Paste a new one to replace it.' : 'AIza...') + '"></label><button class="btn solid wide" type="submit">' + (t.connected ? 'Replace key' : 'Connect Google') + '</button></form></section>';

@@ -219,3 +219,8 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .notice { background: #fff8e6; border: 1px solid #f0d58a; border-radius: 10px; padding: .7rem .8rem; margin: .6rem 0; }
 .notice p { margin: .2rem 0; }
 .code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .08em; font-size: 1.05rem; }
+.conn .connrow { display: flex; align-items: center; gap: .7rem; padding: .55rem 0; border-top: 1px solid #eef0f2; }
+.conn .connrow:first-of-type { border-top: 0; }
+.conn .connrow .row-main { flex: 1; min-width: 0; }
+.conn .dot { width: 10px; height: 10px; border-radius: 50%; background: #d0d5db; flex: none; }
+.conn .dot.on { background: #1f9d55; }
