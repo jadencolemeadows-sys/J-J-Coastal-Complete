@@ -776,6 +776,7 @@ async function api(req, db, user, parts, url, env, context) {
       const key = oneLine(body.key, 120);
       if (!/^AIza[0-9A-Za-z_-]{20,}$/.test(key)) return json({ ok: false, error: 'Paste the API key from Google Cloud. It starts with AIza.' }, 400);
       const t = await placesSearch(key, { textQuery: 'hardware store in Madeira Beach, Florida', pageSize: 1 });
+      if (!t.ok) await setKV(db, 'google_last_error', new Date().toISOString().slice(0, 16) + ' ' + t.status + ' ' + oneLine(String(t.error || '').replace(/AIza[0-9A-Za-z_-]+/g, '[key]'), 300)).run().catch(() => {});
       if (!t.ok) return json({ ok: false, error: 'Google did not accept that key: ' + (t.error || 'try again') + '. Check that Places API (New) is turned on and billing is linked.' }, 400);
       await db.batch([setKV(db, 'google_key', await seal(db, env, key)), setKV(db, countKey, String(used + 1))]);
       return json({ ok: true });
