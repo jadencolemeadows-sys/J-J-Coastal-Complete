@@ -18,6 +18,8 @@ export const PRO_ALTERS = ['ALTER TABLE jobs ADD COLUMN agreement_id INTEGER', '
 
 const EMAIL_KINDS = "('email_out','email_in','auto_reply','bounce')";
 const PERIODS = { week: ['days', 7, 52 / 12, 'Weekly'], '2weeks': ['days', 14, 26 / 12, 'Every 2 weeks'], month: ['months', 1, 1, 'Monthly'], quarter: ['months', 3, 1 / 3, 'Every 3 months'], '6months': ['months', 6, 1 / 6, 'Every 6 months'], year: ['months', 12, 1 / 12, 'Yearly'] };
+// The calendar feed never repeats what is already on Google Calendar by hand (everything paid through Dec 24, 2026).
+const FEED_FLOOR = '2026-12-25';
 const PRICE_KINDS = ['service', 'labor', 'part', 'material', 'equipment', 'fee'];
 
 let schemaReady = false;
@@ -98,7 +100,7 @@ const money0 = (n) => '$' + Number(n || 0).toLocaleString('en-US', { minimumFrac
 export async function calendarFeed(db, token, host, addDays, todayET) {
   const row = await db.prepare("SELECT (SELECT value FROM settings WHERE key = 'ics_token') AS t, (SELECT value FROM settings WHERE key = 'ics_from') AS f").first();
   if (!row || !row.t || row.t !== token) return null;
-  const from = row.f && row.f > addDays(todayET(), -400) ? row.f : addDays(todayET(), -60);
+  const from = [row.f && row.f > addDays(todayET(), -400) ? row.f : addDays(todayET(), -60), FEED_FLOOR].sort().pop();
   const rows = await db.prepare(`SELECT j.id, j.title, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, c.name AS contact_name, c.company, c.address, c.phone,
       (SELECT group_concat(number, ', ') FROM invoices i WHERE i.job_id = j.id AND i.status = 'paid') AS paid_nums,
       (SELECT SUM(total) FROM invoices i WHERE i.job_id = j.id AND i.status = 'paid') AS paid_total
@@ -322,7 +324,8 @@ export async function proApi(ctx) {
       const t = [...crypto.getRandomValues(new Uint8Array(20))].map((b) => b.toString(16).padStart(2, '0')).join('');
       await db.batch([
         db.prepare("INSERT INTO settings (key, value) VALUES ('ics_token', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(t),
-        db.prepare("INSERT INTO settings (key, value) VALUES ('ics_from', ?) ON CONFLICT(key) DO NOTHING").bind(body && isDate(body.from) ? body.from : todayET()),
+        // Paid jobs up to Dec 24, 2026 were put on Jaden's Google Calendar by hand, so the feed starts after them.
+        db.prepare("INSERT INTO settings (key, value) VALUES ('ics_from', ?) ON CONFLICT(key) DO UPDATE SET value = MAX(value, excluded.value)").bind([body && isDate(body.from) ? body.from : todayET(), FEED_FLOOR].sort().pop()),
       ]);
       return json({ ok: true, on: true, url: `https://${url.host}/crm/cal/${t}.ics` });
     }
