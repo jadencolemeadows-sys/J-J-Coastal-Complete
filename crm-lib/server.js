@@ -968,7 +968,7 @@ async function api(req, db, user, parts, url, env, context) {
     if (isTech) return deny();
     if (!idStr && m === 'GET') {
       const rows = await db.prepare('SELECT id, state, county, what, goal, found, added, created_at FROM scans ORDER BY id DESC LIMIT 30').all();
-      return json({ ok: true, scans: rows.results, categories: Object.entries(SCAN_CATS).map(([k, v]) => ({ key: k, label: v.label })) });
+      return json({ ok: true, scans: rows.results, google: !!(await db.prepare("SELECT 1 AS x FROM settings WHERE key = 'google_key'").first()), categories: Object.entries(SCAN_CATS).map(([k, v]) => ({ key: k, label: v.label })) });
     }
     if (!idStr && m === 'POST') {
       const fips = /^\d{5}$/.test(String(body.fips || '')) ? String(body.fips) : null;
@@ -1001,10 +1001,11 @@ async function api(req, db, user, parts, url, env, context) {
           lastErr = r.status === 429 ? 'busy' : 'status ' + r.status;
         } catch (e) { lastErr = e && e.name === 'TimeoutError' ? 'took too long' : 'no answer'; }
       }
-      if (!data) return json({ ok: false, error: lastErr === 'busy' ? 'The map data servers are busy. Wait a minute and try again.' : lastErr === 'took too long' ? 'That search was too big for the map data servers. Pick fewer kinds of business, or a smaller county.' : 'The map data servers did not answer (' + lastErr + '). Try again in a minute.' }, 502);
+      const gkey = await googleKey(db, env);
+      if (!data && !gkey) return json({ ok: false, error: lastErr === 'busy' ? 'The map data servers are busy. Wait a minute and try again.' : lastErr === 'took too long' ? 'That search was too big for the map data servers. Pick fewer kinds of business, or a smaller county.' : 'The map data servers did not answer (' + lastErr + '). Try again in a minute.' }, 502);
       const seen = new Set(), results = [];
       const catOf = (tags) => { for (const k of cats) if (SCAN_CATS[k].match(tags)) return SCAN_CATS[k].label; return words ? 'Name has "' + words + '"' : ''; };
-      for (const el of data.elements || []) {
+      for (const el of (data && data.elements) || []) {
         const t = el.tags || {}, lat = el.lat ?? (el.center && el.center.lat), lon = el.lon ?? (el.center && el.center.lon);
         if (!t.name || lat == null || !inRings(lon, lat, county.rings)) continue;
         const addr = [[t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' '), t['addr:city'], t['addr:postcode']].filter(Boolean).join(', ');
@@ -1013,6 +1014,30 @@ async function api(req, db, user, parts, url, env, context) {
         results.push({ name: oneLine(t.name, 120), address: oneLine(addr, 200), phone: oneLine(t.phone || t['contact:phone'] || '', 40), email: oneLine(t.email || t['contact:email'] || '', 120), website: oneLine(t.website || t['contact:website'] || '', 200), category: catOf(t), lat, lon });
         if (results.length >= 400) break;
       }
+      // Google Places on top of the free map data, once the Google key is saved (stays inside the free monthly searches).
+      let gUsed = 0;
+      if (gkey) {
+        const countKey = 'scout_count_' + todayET().slice(0, 7);
+        let used = Number(((await db.prepare('SELECT value FROM settings WHERE key = ?').bind(countKey).first()) || {}).value || 0);
+        const names = new Set(results.map((x) => x.name.toLowerCase().replace(/[^a-z0-9]/g, '')));
+        const where = county.name + ', ' + (STATE_NAMES[fips.slice(0, 2)] || '');
+        const qs = [...cats.map((k) => [SCAN_CATS[k].g, SCAN_CATS[k].label]), ...(words.length >= 3 ? [[words, 'Name has "' + words + '"']] : [])].slice(0, 5);
+        for (const [q, label] of qs) {
+          if (used >= SCOUT_FREE) break;
+          const t = await placesSearch(gkey, { textQuery: q + ' in ' + where, pageSize: 20, locationRestriction: { rectangle: { low: { latitude: s, longitude: w }, high: { latitude: n, longitude: e } } } });
+          used++; gUsed++;
+          if (!t.ok) continue;
+          for (const pl of t.data.places || []) {
+            const lat = pl.location && pl.location.latitude, lon = pl.location && pl.location.longitude;
+            if (lat == null || !inRings(lon, lat, county.rings) || pl.businessStatus === 'CLOSED_PERMANENTLY') continue;
+            const nm = oneLine(pl.displayName && pl.displayName.text, 120), key2 = nm.toLowerCase().replace(/[^a-z0-9]/g, '');
+            if (!nm || names.has(key2)) continue; names.add(key2);
+            results.push({ name: nm, address: oneLine(pl.formattedAddress, 200), phone: oneLine(pl.nationalPhoneNumber, 40), email: '', website: oneLine(pl.websiteUri, 200), category: label, lat, lon, source: 'Google' });
+          }
+        }
+        await setKV(db, countKey, String(used)).run();
+      }
+      if (!results.length && !data) return json({ ok: false, error: 'The map data servers did not answer and Google found nothing. Try again in a minute.' }, 502);
       results.sort((a, b) => (b.phone ? 1 : 0) + (b.website ? 1 : 0) - (a.phone ? 1 : 0) - (a.website ? 1 : 0) || a.name.localeCompare(b.name));
       const what = [...cats.map((k) => SCAN_CATS[k].label), words ? '"' + words + '"' : ''].filter(Boolean).join(', ');
       const r = await db.prepare('INSERT INTO scans (state, county, fips, what, goal, found, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(fips.slice(0, 2), county.name, fips, what, orNull(oneLine(body.goal, 60)), results.length, user.id).run();
@@ -2344,16 +2369,17 @@ function countyRings(topo, fips) {
 function inRing(x, y, r) { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) { const [xi, yi] = r[i], [xj, yj] = r[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; }
 function inRings(x, y, polys) { return polys.some((p) => p.length && inRing(x, y, p[0]) && !p.slice(1).some((h) => inRing(x, y, h))); }
 const tagHas = (t, k, re) => t[k] != null && re.test(t[k]);
+const STATE_NAMES = { '12': 'Florida', '01': 'Alabama', '13': 'Georgia', '45': 'South Carolina', '37': 'North Carolina', '47': 'Tennessee', '28': 'Mississippi', '22': 'Louisiana', '48': 'Texas', '30': 'Montana', '16': 'Idaho', '56': 'Wyoming' };
 const SCAN_CATS = {
-  auto: { label: 'Auto repair and body shops', q: ['nwr["shop"="car_repair"]', 'nwr["shop"="tyres"]', 'nwr["craft"="car_repair"]'], match: (t) => tagHas(t, 'shop', /car_repair|tyres/) || tagHas(t, 'craft', /car_repair/) },
-  fleet: { label: 'Truck, fleet and dealers', q: ['nwr["shop"="car"]', 'nwr["shop"="truck"]', 'nwr["office"="logistics"]', 'nwr["industrial"="logistics"]'], match: (t) => tagHas(t, 'shop', /^(car|truck)$/) || tagHas(t, 'office', /logistics/) || tagHas(t, 'industrial', /logistics/) },
-  marine: { label: 'Marinas and boat shops', q: ['nwr["leisure"="marina"]', 'nwr["shop"="boat"]', 'nwr["craft"="boatbuilder"]'], match: (t) => tagHas(t, 'leisure', /marina/) || tagHas(t, 'shop', /boat/) || tagHas(t, 'craft', /boatbuilder/) },
-  food: { label: 'Food plants, meat and seafood', q: ['nwr["man_made"="works"]["product"~"food|meat|seafood|fish|beverage|dairy|juice",i]', 'nwr["industrial"~"food|slaughterhouse|meat|fish",i]', 'nwr["craft"="butcher"]', 'nwr["shop"="butcher"]', 'nwr["shop"="seafood"]["wholesale"]'], match: (t) => tagHas(t, 'product', /food|meat|seafood|fish|beverage|dairy|juice/i) || tagHas(t, 'industrial', /food|slaughter|meat|fish/i) || tagHas(t, 'craft', /butcher/) || tagHas(t, 'shop', /butcher|seafood/) },
-  factory: { label: 'Factories, mills and plants', q: ['nwr["man_made"="works"]', 'nwr["industrial"]', 'nwr["landuse"="industrial"]'], match: (t) => tagHas(t, 'man_made', /works/) || t.industrial != null || tagHas(t, 'landuse', /industrial/) },
-  brewery: { label: 'Breweries and distilleries', q: ['nwr["craft"~"brewery|distillery|winery"]', 'nwr["industrial"="brewery"]'], match: (t) => tagHas(t, 'craft', /brewery|distillery|winery/) || tagHas(t, 'industrial', /brewery/) },
-  builders: { label: 'Builders and contractors', q: ['nwr["office"="construction_company"]', 'nwr["craft"~"builder|carpenter|electrician|plumber|hvac|roofer|hvac"]'], match: (t) => tagHas(t, 'office', /construction/) || tagHas(t, 'craft', /builder|carpenter|electrician|plumber|hvac|roofer/) },
-  property: { label: 'Property managers and rentals', q: ['nwr["office"~"property_management|estate_agent"]', 'nwr["tourism"~"guest_house|apartment|motel"]'], match: (t) => tagHas(t, 'office', /property|estate/) || tagHas(t, 'tourism', /guest_house|apartment|motel/) },
-  hospitality: { label: 'Hotels and restaurants', q: ['nwr["tourism"="hotel"]', 'nwr["amenity"="restaurant"]'], match: (t) => tagHas(t, 'tourism', /hotel/) || tagHas(t, 'amenity', /restaurant/) },
+  auto: { g: 'auto repair shop', label: 'Auto repair and body shops', q: ['nwr["shop"="car_repair"]', 'nwr["shop"="tyres"]', 'nwr["craft"="car_repair"]'], match: (t) => tagHas(t, 'shop', /car_repair|tyres/) || tagHas(t, 'craft', /car_repair/) },
+  fleet: { g: 'truck and fleet service', label: 'Truck, fleet and dealers', q: ['nwr["shop"="car"]', 'nwr["shop"="truck"]', 'nwr["office"="logistics"]', 'nwr["industrial"="logistics"]'], match: (t) => tagHas(t, 'shop', /^(car|truck)$/) || tagHas(t, 'office', /logistics/) || tagHas(t, 'industrial', /logistics/) },
+  marine: { g: 'marina and boat repair', label: 'Marinas and boat shops', q: ['nwr["leisure"="marina"]', 'nwr["shop"="boat"]', 'nwr["craft"="boatbuilder"]'], match: (t) => tagHas(t, 'leisure', /marina/) || tagHas(t, 'shop', /boat/) || tagHas(t, 'craft', /boatbuilder/) },
+  food: { g: 'food processing plant', label: 'Food plants, meat and seafood', q: ['nwr["man_made"="works"]["product"~"food|meat|seafood|fish|beverage|dairy|juice",i]', 'nwr["industrial"~"food|slaughterhouse|meat|fish",i]', 'nwr["craft"="butcher"]', 'nwr["shop"="butcher"]', 'nwr["shop"="seafood"]["wholesale"]'], match: (t) => tagHas(t, 'product', /food|meat|seafood|fish|beverage|dairy|juice/i) || tagHas(t, 'industrial', /food|slaughter|meat|fish/i) || tagHas(t, 'craft', /butcher/) || tagHas(t, 'shop', /butcher|seafood/) },
+  factory: { g: 'manufacturing plant', label: 'Factories, mills and plants', q: ['nwr["man_made"="works"]', 'nwr["industrial"]', 'nwr["landuse"="industrial"]'], match: (t) => tagHas(t, 'man_made', /works/) || t.industrial != null || tagHas(t, 'landuse', /industrial/) },
+  brewery: { g: 'brewery or distillery', label: 'Breweries and distilleries', q: ['nwr["craft"~"brewery|distillery|winery"]', 'nwr["industrial"="brewery"]'], match: (t) => tagHas(t, 'craft', /brewery|distillery|winery/) || tagHas(t, 'industrial', /brewery/) },
+  builders: { g: 'general contractor', label: 'Builders and contractors', q: ['nwr["office"="construction_company"]', 'nwr["craft"~"builder|carpenter|electrician|plumber|hvac|roofer|hvac"]'], match: (t) => tagHas(t, 'office', /construction/) || tagHas(t, 'craft', /builder|carpenter|electrician|plumber|hvac|roofer/) },
+  property: { g: 'property management company', label: 'Property managers and rentals', q: ['nwr["office"~"property_management|estate_agent"]', 'nwr["tourism"~"guest_house|apartment|motel"]'], match: (t) => tagHas(t, 'office', /property|estate/) || tagHas(t, 'tourism', /guest_house|apartment|motel/) },
+  hospitality: { g: 'hotel', label: 'Hotels and restaurants', q: ['nwr["tourism"="hotel"]', 'nwr["amenity"="restaurant"]'], match: (t) => tagHas(t, 'tourism', /hotel/) || tagHas(t, 'amenity', /restaurant/) },
 };
 
 // ---------- pipeline stages ----------
@@ -2664,7 +2690,7 @@ async function placesSearch(key, body) {
     const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': key,
-        'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.nationalPhoneNumber,places.websiteUri,places.primaryTypeDisplayName,places.types,places.googleMapsUri,places.businessStatus,nextPageToken' },
+        'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.nationalPhoneNumber,places.websiteUri,places.primaryTypeDisplayName,places.types,places.googleMapsUri,places.businessStatus,nextPageToken' },
       body: JSON.stringify(body),
     });
     const data = await r.json().catch(() => ({}));
