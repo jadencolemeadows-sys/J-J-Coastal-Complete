@@ -46,7 +46,7 @@ export const monthly = (price, every) => Math.round(Number(price || 0) * (PERIOD
 export function reconcileStmts(db) {
   return [
     // All of a job's invoices are paid -> the job is paid.
-    db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE status NOT IN ('paid','lost') AND EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id AND i.status = 'paid') AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id AND i.status IN ('draft','sent'))"),
+    db.prepare("UPDATE jobs SET status = 'paid', updated_at = datetime('now') WHERE status NOT IN ('paid','lost','cancelled') AND EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id AND i.status = 'paid') AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id AND i.status IN ('draft','sent'))"),
     // An invoice went out -> a finished or booked job shows as invoiced.
     db.prepare("UPDATE jobs SET status = 'invoiced', updated_at = datetime('now') WHERE status IN ('quote','scheduled','in_progress','done') AND EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id AND i.status = 'sent') AND (status = 'done' OR NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = jobs.id AND i.status = 'paid'))"),
     // A paid job with no day gets the day it was paid (Eastern), so it shows on the calendar.
@@ -104,7 +104,7 @@ export async function calendarFeed(db, token, host, addDays, todayET) {
   const rows = await db.prepare(`SELECT j.id, j.title, j.status, j.amount, j.scheduled_for, j.start_time, j.hours, j.location, c.name AS contact_name, c.company, c.address, c.phone,
       (SELECT group_concat(number, ', ') FROM invoices i WHERE i.job_id = j.id AND i.status = 'paid') AS paid_nums,
       (SELECT SUM(total) FROM invoices i WHERE i.job_id = j.id AND i.status = 'paid') AS paid_total
-    FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for >= ?1 AND j.scheduled_for <= ?2 AND j.status <> 'lost' ORDER BY j.scheduled_for LIMIT 2000`).bind(from, addDays(todayET(), 400)).all();
+    FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for >= ?1 AND j.scheduled_for <= ?2 AND j.status NOT IN ('lost','cancelled') ORDER BY j.scheduled_for LIMIT 2000`).bind(from, addDays(todayET(), 400)).all();
   const loose = await db.prepare("SELECT i.id, i.number, i.total, date(i.paid_at, '-5 hours') AS day, c.name AS contact_name, c.company FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.job_id IS NULL AND i.paid_at IS NOT NULL AND date(i.paid_at, '-5 hours') >= ?1").bind(from).all();
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//J&J Coastal Complete//J&J CRM//EN', 'CALSCALE:GREGORIAN', 'METHOD:PUBLISH', 'X-WR-CALNAME:J&J CRM jobs', 'X-WR-TIMEZONE:America/New_York', 'REFRESH-INTERVAL;VALUE=DURATION:PT1H', 'X-PUBLISHED-TTL:PT1H'];
@@ -307,7 +307,7 @@ export async function proApi(ctx) {
     const day = isDate(url.searchParams.get('day')) ? url.searchParams.get('day') : todayET();
     const biz = BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null;
     const [rec, jobs, open, users] = await db.batch([...reconcileStmts(db).slice(0, 1),
-      db.prepare(`SELECT ${h.JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for = ?1 AND j.status <> 'lost' AND (?2 IS NULL OR j.business = ?2) ORDER BY CASE WHEN j.start_time IS NULL THEN 1 ELSE 0 END, j.start_time`).bind(day, biz),
+      db.prepare(`SELECT ${h.JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for = ?1 AND j.status NOT IN ('lost','cancelled') AND (?2 IS NULL OR j.business = ?2) ORDER BY CASE WHEN j.start_time IS NULL THEN 1 ELSE 0 END, j.start_time`).bind(day, biz),
       db.prepare(`SELECT ${h.JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for IS NULL AND j.status IN ('scheduled','in_progress','quote') AND (?1 IS NULL OR j.business = ?1) ORDER BY j.id DESC LIMIT 40`).bind(biz),
       db.prepare("SELECT id, name, username, CASE WHEN id = (SELECT MIN(id) FROM users) THEN 'owner' ELSE role END AS role FROM users ORDER BY id"),
     ]);

@@ -52,7 +52,7 @@ body.menu-open .side{transform:none}body.menu-open .scrim{display:block}
 .pill.st-quoted,.pill.js-in_progress{background:#fff4d6;color:var(--amber)}
 .pill.st-won,.pill.cust,.pill.js-done,.pill.js-paid{background:#e2f3e7;color:var(--green)}
 .pill.js-invoiced{background:#f3e8fb;color:#6a2c91}
-.pill.st-lost,.pill.js-lost{background:#f1f1f1;color:#888}
+.pill.st-lost,.pill.js-lost,.pill.js-cancelled{background:#f1f1f1;color:#888}
 .tag{font-size:.82rem;font-weight:600}
 .tag.late{color:var(--red)}.tag.due{color:var(--amber)}.tag.later{color:var(--muted)}
 .urgent{background:var(--red);color:#fff;font:700 .72rem var(--font);padding:.1rem .4rem;border-radius:4px;vertical-align:middle;}
