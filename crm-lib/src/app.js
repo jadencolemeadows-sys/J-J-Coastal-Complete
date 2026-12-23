@@ -5,7 +5,7 @@
   var ME = { role: 'tech' };
   var LEAD_ST = [['new', 'New'], ['contacted', 'Contacted'], ['quoted', 'Quoted'], ['won', 'Won'], ['lost', 'Lost'], ['outreach', 'Cold email'], ['prospect', 'Prospect']];
   var PIPE_ST = LEAD_ST.slice(0, 5);
-  var JOB_ST = [['quote', 'Quote'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['done', 'Done'], ['invoiced', 'Invoiced'], ['paid', 'Paid'], ['lost', 'Lost']];
+  var JOB_ST = [['quote', 'Quote'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['done', 'Done'], ['invoiced', 'Invoiced'], ['paid', 'Paid'], ['lost', 'Lost'], ['cancelled', 'Cancelled']];
   var TRADES = ['Industrial / Millwright', 'Mobile mechanic', 'Marine', 'Handyman / home', 'Welding', 'HVAC', 'Plumbing', 'Cleaning', 'Junk removal'];
   var SOURCES = ['Phone call', 'Text', 'Email', 'Intro email', 'Website form', 'Emergency form', 'Facebook', 'Google', 'Referral', 'Walk-up', 'Other'];
   var NOTE_KIND = { email_out: 'Email sent', email_in: 'Reply', bounce: 'Bounced', auto_reply: 'Auto-reply', text_out: 'Text sent', call_out: 'Call', email_draft: 'Email written' };
@@ -439,7 +439,7 @@
           return '<a class="row" href="#/invoice/' + v.id + '"><div class="row-main"><b>' + esc(v.number) + '</b><span class="sub">' + esc(v.status === 'paid' ? 'Paid' : v.due_date ? 'Due ' + nice(v.due_date) : '') + '</span></div><div class="row-side"><span class="pill inv-' + invState(v) + '">' + esc(invState(v) === 'overdue' ? 'Overdue' : label(INV_ST, v.status)) + '</span><span class="amt">' + money(v.total) + '</span></div></a>'; }).join('') || '<p class="muted">No invoice yet.</p>') +
           ((d.quotes || []).map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>Quote ' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('')) +
           (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button>' : '') +
-          ((d.invoices || []).some(function (v) { return v.status !== 'void'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
+          ((d.invoices || []).some(function (v) { return v.status !== 'void' && v.status !== 'cancelled'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
         '<section class="card"><div class="bar"><h2>Photos</h2><label class="btn solid sm">Add photo<input type="file" accept="image/*" capture="environment" id="phin" hidden multiple></label></div><div id="phbox"><p class="muted small">Loading photos...</p></div><p class="muted small">Tap Ask Jarvis on a photo for a breakdown of what it shows and what to check next. It is a second opinion, so check it yourself.</p></section>' +
         (function () {
           var cl = []; try { cl = JSON.parse(j.checklist || '[]') || []; } catch (e) {}
@@ -1062,7 +1062,7 @@
     return api('users').then(function (d) { teamCache = d.users; return teamCache; }).catch(function () { return []; });
   }
   // ---------- invoices ----------
-  var INV_ST = [['draft', 'Draft'], ['sent', 'Sent'], ['paid', 'Paid'], ['void', 'Void']];
+  var INV_ST = [['draft', 'Draft'], ['sent', 'Sent'], ['paid', 'Paid'], ['void', 'Void'], ['cancelled', 'Cancelled']];
   function invState(v) { return v.status === 'sent' && v.due_date && v.due_date < today() ? 'overdue' : v.status; }
   function invRow(v) {
     var st = invState(v);
@@ -1103,7 +1103,7 @@
     setTab('invoices');
     return api('invoices/' + id).then(function (d) {
       var v = d.invoice, items = []; try { items = JSON.parse(v.items); } catch (e) {}
-      var st = invState(v), draft = v.status === 'draft', closed = v.status === 'paid' || v.status === 'void';
+      var st = invState(v), draft = v.status === 'draft', closed = v.status === 'paid' || v.status === 'void' || v.status === 'cancelled';
       var canBill = ME.role !== 'tech';
       var who = v.contact_company && v.contact_company !== v.contact_name ? v.contact_company : v.contact_name;
       function lineRow(it, i) {

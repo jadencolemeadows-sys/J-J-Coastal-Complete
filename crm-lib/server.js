@@ -100,9 +100,9 @@ const ROLES = ['owner', 'office', 'tech'];
 const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe', 'leadphoto'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const EXP_CATS = ['fuel', 'vehicle', 'tools', 'insurance', 'phone', 'software', 'marketing', 'rent', 'fees', 'other'];
-const INV_STATUSES = ['draft', 'sent', 'paid', 'void'];
+const INV_STATUSES = ['draft', 'sent', 'paid', 'void', 'cancelled'];
 const PAY_METHODS = ['Cash', 'Check', 'Card', 'Zelle', 'ACH / bank', 'Other'];
-const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', 'paid', 'lost'];
+const JOB_STATUSES = ['quote', 'scheduled', 'in_progress', 'done', 'invoiced', 'paid', 'lost', 'cancelled'];
 
 // ---------- page shells ----------
 const FONTS = '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">';
@@ -320,7 +320,7 @@ async function api(req, db, user, parts, url, env, context) {
   }
 
   if (res === 'dashboard' && m === 'GET' && isTech) {
-    const rows = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.assigned_to = ? AND j.status NOT IN ('paid','lost') ORDER BY CASE WHEN j.scheduled_for IS NULL THEN 1 ELSE 0 END, j.scheduled_for, j.start_time`).bind(user.id).all();
+    const rows = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.assigned_to = ? AND j.status NOT IN ('paid','lost','cancelled') ORDER BY CASE WHEN j.scheduled_for IS NULL THEN 1 ELSE 0 END, j.scheduled_for, j.start_time`).bind(user.id).all();
     return json({ ok: true, tech: true, jobs: rows.results });
   }
   if (res === 'dashboard' && m === 'GET') {
@@ -330,7 +330,7 @@ async function api(req, db, user, parts, url, env, context) {
     const biz = bizParam(url);
     const [fc, fj, nl, up, money, counts] = await db.batch([
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?2 IS NULL OR business = ?2) AND follow_up IS NOT NULL AND follow_up <= ?1 AND NOT (kind = 'lead' AND status IN ${OFF_PIPE}) ORDER BY follow_up, urgent DESC LIMIT 100`).bind(today, biz),
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.follow_up IS NOT NULL AND j.follow_up <= ?1 AND j.status NOT IN ('paid','lost') ORDER BY j.follow_up LIMIT 100`).bind(today, biz),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.follow_up IS NOT NULL AND j.follow_up <= ?1 AND j.status NOT IN ('paid','lost','cancelled') ORDER BY j.follow_up LIMIT 100`).bind(today, biz),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE (?1 IS NULL OR business = ?1) AND kind = 'lead' AND status = 'new' ORDER BY urgent DESC, id DESC LIMIT 50`).bind(biz),
       db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE (?2 IS NULL OR j.business = ?2) AND j.scheduled_for >= ?1 AND j.status IN ('scheduled','in_progress','quote') ORDER BY j.scheduled_for, j.start_time LIMIT 50`).bind(today, biz),
       db.prepare("SELECT COALESCE(SUM(CASE WHEN status = 'quote' THEN amount END),0) AS quoted, COUNT(CASE WHEN status = 'quote' THEN 1 END) AS quotes, COALESCE(SUM(CASE WHEN status IN ('done','invoiced') THEN amount END),0) AS owed, COUNT(CASE WHEN status IN ('done','invoiced') THEN 1 END) AS owed_jobs, COALESCE(SUM(CASE WHEN status = 'paid' AND substr(updated_at,1,7) = substr(?1,1,7) THEN amount END),0) AS paid_month FROM jobs WHERE (?2 IS NULL OR business = ?2)").bind(today, biz),
@@ -339,7 +339,7 @@ async function api(req, db, user, parts, url, env, context) {
     const texts = await db.prepare("SELECT t.id, t.contact_id, t.job_id, t.phone, t.body, t.due_date, t.automation_key, a.name AS automation, c.name AS contact_name FROM text_queue t JOIN contacts c ON c.id = t.contact_id LEFT JOIN automations a ON a.key = t.automation_key WHERE t.status = 'pending' AND t.due_date <= ? ORDER BY t.id LIMIT 50").bind(today).all();
     const rv = await db.prepare("SELECT c.id, c.name, c.company, c.phone, c.email, c.business, MAX(i.paid_at) AS paid_at FROM invoices i JOIN contacts c ON c.id = i.contact_id WHERE i.status = 'paid' AND i.paid_at >= datetime('now','-21 days') AND c.review_asked_at IS NULL AND (?1 IS NULL OR c.business = ?1) GROUP BY c.id ORDER BY paid_at DESC LIMIT 10").bind(biz).all();
     const od = await db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM invoices WHERE status = 'sent' AND due_date < ?1 AND (?2 IS NULL OR business = ?2)").bind(today, biz).first();
-    const dn = await db.prepare("SELECT COUNT(*) AS n FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND (?1 IS NULL OR j.business = ?1) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void')").bind(biz).first();
+    const dn = await db.prepare("SELECT COUNT(*) AS n FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND (?1 IS NULL OR j.business = ?1) AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status NOT IN ('void','cancelled'))").bind(biz).first();
     const tk = await db.prepare("SELECT t.id, t.title, t.due_date, t.contact_id, c.name AS contact_name FROM tasks t LEFT JOIN contacts c ON c.id = t.contact_id WHERE t.done_at IS NULL ORDER BY CASE WHEN t.due_date IS NULL THEN 1 ELSE 0 END, t.due_date, t.id LIMIT 50").all();
     return json({ ok: true, today, tasks: tk.results, reviews_due: rv.results, overdue: od, done_unbilled: dn.n, texts: texts.results, follow_contacts: fc.results, follow_jobs: fj.results, new_leads: nl.results, upcoming: up.results, money: money.results[0], counts: counts.results[0] });
   }
@@ -558,7 +558,7 @@ async function api(req, db, user, parts, url, env, context) {
       if (sub === 'confirm') {
         const invId = Number(body.invoice_id) || p.invoice_id;
         const inv = invId && await db.prepare("SELECT id, number, job_id, contact_id, total, status FROM invoices WHERE id = ?").bind(invId).first();
-        if (!inv || inv.status === 'void') return json({ ok: false, error: 'Pick the invoice this payment is for.' }, 400);
+        if (!inv || inv.status === 'void' || inv.status === 'cancelled') return json({ ok: false, error: 'Pick the invoice this payment is for.' }, 400);
         await db.batch([
           db.prepare("UPDATE payments SET status = 'confirmed', invoice_id = ? WHERE id = ?").bind(inv.id, id),
           db.prepare("UPDATE invoices SET status = 'paid', paid_method = ?, paid_at = COALESCE(paid_at, datetime('now')), sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").bind(PAY_METHODS.includes(p.source) ? p.source : 'Zelle', inv.id),
@@ -1168,7 +1168,7 @@ async function api(req, db, user, parts, url, env, context) {
   if (res === 'invoices' && idStr === 'batch' && m === 'POST') {
     if (isTech) return deny();
     const today = todayET();
-    const jobs = await db.prepare("SELECT j.id, j.contact_id, j.title, j.details, j.amount, j.business FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status != 'void') LIMIT 50").all();
+    const jobs = await db.prepare("SELECT j.id, j.contact_id, j.title, j.details, j.amount, j.business FROM jobs j WHERE j.status = 'done' AND j.amount > 0 AND NOT EXISTS (SELECT 1 FROM invoices i WHERE i.job_id = j.id AND i.status NOT IN ('void','cancelled')) LIMIT 50").all();
     let made = 0;
     for (const job of jobs.results) {
       const items = [{ desc: oneLine(job.title + (job.details ? ': ' + job.details : ''), 300), qty: 1, price: Number(job.amount) || 0 }];
@@ -1242,7 +1242,7 @@ async function api(req, db, user, parts, url, env, context) {
       if (!q) return json({ ok: false, error: 'Not found' }, 404);
       const qo = quoteOut(q);
       if (!sub && m === 'GET') {
-        const inv = q.job_id ? await db.prepare("SELECT id, number, status FROM invoices WHERE job_id = ? AND status != 'void' ORDER BY id DESC LIMIT 1").bind(q.job_id).first() : null;
+        const inv = q.job_id ? await db.prepare("SELECT id, number, status FROM invoices WHERE job_id = ? AND status NOT IN ('void','cancelled') ORDER BY id DESC LIMIT 1").bind(q.job_id).first() : null;
         return json({ ok: true, quote: qo, invoice: inv });
       }
       if (!sub && m === 'PUT') {
@@ -1379,7 +1379,7 @@ async function api(req, db, user, parts, url, env, context) {
         return json({ ok: true, invoice: inv, pay_instructions: p ? p.value : '', pay_methods: PAY_METHODS });
       }
       if (!sub && m === 'PUT') {
-        if (inv.status === 'paid' || inv.status === 'void') return json({ ok: false, error: 'This invoice is closed. Void it and make a new one to change it.' }, 400);
+        if (inv.status === 'paid' || inv.status === 'void' || inv.status === 'cancelled') return json({ ok: false, error: 'This invoice is closed. Void it and make a new one to change it.' }, 400);
         const f = {};
         if (inv.status === 'draft' && 'items' in body) {
           const items = invItems(body.items);
@@ -1398,7 +1398,7 @@ async function api(req, db, user, parts, url, env, context) {
         return json({ ok: true });
       }
       if (sub === 'send' && m === 'POST') {
-        if (inv.status === 'paid' || inv.status === 'void') return json({ ok: false, error: 'This invoice is closed.' }, 400);
+        if (inv.status === 'paid' || inv.status === 'void' || inv.status === 'cancelled') return json({ ok: false, error: 'This invoice is closed.' }, 400);
         let stripeNote = null;
         if (!inv.pay_link && inv.total > 0) {
           const sl = await stripePayLink(db, env, inv, url.origin);
@@ -1420,7 +1420,7 @@ async function api(req, db, user, parts, url, env, context) {
         return json({ ok: true, stripe: stripeNote });
       }
       if (sub === 'paid' && m === 'POST') {
-        if (inv.status === 'void') return json({ ok: false, error: 'This invoice was voided.' }, 400);
+        if (inv.status === 'void' || inv.status === 'cancelled') return json({ ok: false, error: 'This invoice was voided.' }, 400);
         const meth = PAY_METHODS.includes(body.method) ? body.method : 'Other';
         await db.batch([
           db.prepare("UPDATE invoices SET status = 'paid', paid_at = datetime('now'), paid_method = ?, sent_at = COALESCE(sent_at, datetime('now')), updated_at = datetime('now') WHERE id = ?").bind(meth, id),
@@ -1491,7 +1491,7 @@ async function api(req, db, user, parts, url, env, context) {
     if (!isDate(from) || !isDate(to)) return json({ ok: false, error: 'Bad request' }, 400);
     const biz = bizParam(url);
     const [jobs, fus] = await db.batch([
-      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ?1 AND ?2 AND j.status <> 'lost' AND (?3 IS NULL OR j.business = ?3) ORDER BY j.scheduled_for, j.start_time`).bind(from, to, biz),
+      db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ?1 AND ?2 AND j.status NOT IN ('lost','cancelled') AND (?3 IS NULL OR j.business = ?3) ORDER BY j.scheduled_for, j.start_time`).bind(from, to, biz),
       db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE follow_up BETWEEN ?1 AND ?2 AND status NOT IN ('outreach','lost') AND (?3 IS NULL OR business = ?3) ORDER BY follow_up`).bind(from, to, biz),
     ]);
     const uns = await db.prepare(`SELECT ${JOB_COLS} FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for IS NULL AND j.status IN ('scheduled','in_progress') AND (?1 IS NULL OR j.business = ?1) ORDER BY j.id DESC LIMIT 30`).bind(biz).all();
@@ -1668,7 +1668,7 @@ async function api(req, db, user, parts, url, env, context) {
       else {
       if (!['scheduled', 'in_progress', 'done'].includes(body.status)) return json({ ok: false, error: 'You can mark the job started or done. Ask the office for other changes.' }, 400);
       const cur = await db.prepare('SELECT status FROM jobs WHERE id = ?').bind(id).first();
-      if (cur && ['invoiced', 'paid', 'lost'].includes(cur.status)) return json({ ok: false, error: 'This job is already billed. Ask the office to change it.' }, 400);
+      if (cur && ['invoiced', 'paid', 'lost', 'cancelled'].includes(cur.status)) return json({ ok: false, error: 'This job is already billed. Ask the office to change it.' }, 400);
       Object.keys(body).forEach((k) => { if (k !== 'status') delete body[k]; });
       }
     }
@@ -1685,7 +1685,7 @@ async function api(req, db, user, parts, url, env, context) {
       if (JOB_STATUSES.includes(st)) { andW('j.status = ?'); args.push(st); }
       else if (st === 'open') andW("j.status IN ('quote','scheduled','in_progress')");
       else if (st === 'owed') andW("j.status IN ('done','invoiced')");
-      else if (st === 'schedule') { const t = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET(); andW("j.scheduled_for >= ? AND j.status NOT IN ('lost','paid')"); args.push(t); }
+      else if (st === 'schedule') { const t = isDate(url.searchParams.get('today')) ? url.searchParams.get('today') : todayET(); andW("j.scheduled_for >= ? AND j.status NOT IN ('lost','paid','cancelled')"); args.push(t); }
       const svc = oneLine(url.searchParams.get('service'), 60);
       if (svc) { where = (where ? where + ' AND' : 'WHERE') + ' j.service = ?'; args.push(svc); }
       const biz = bizParam(url);
