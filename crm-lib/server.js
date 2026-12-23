@@ -9,6 +9,7 @@ import { IMPORT_BLOB } from './import-intro.js';
 import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
 import { processInbox, mailStatus } from './mailin.js';
+import { estimatesApi } from './estimates.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -302,6 +303,7 @@ const csvCell = (v) => {
 async function api(req, db, user, parts, url, env, context) {
   const m = req.method;
   const [res, idStr, sub] = parts;
+  if (res === 'estimates' || res === 'pricebook') return estimatesApi(req, db, user, parts, env, { json, roles: ROLES });
   const id = idStr && /^\d+$/.test(idStr) ? Number(idStr) : null;
   const body = m === 'POST' || m === 'PUT' ? await req.json().catch(() => ({})) : null;
 

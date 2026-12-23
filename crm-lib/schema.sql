@@ -133,3 +133,10 @@ CREATE TABLE IF NOT EXISTS mail_inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, mai
 ALTER TABLE payments ADD COLUMN business TEXT;
 -- County outlines for the county scan (filled once; reading one row is much cheaper than the whole US map).
 CREATE TABLE IF NOT EXISTS geo_counties (fips TEXT PRIMARY KEY, name TEXT, bbox TEXT, rings TEXT);
+-- AI quotes, price book (added Dec 23). crm-lib/estimates.js also creates these on first use.
+CREATE TABLE IF NOT EXISTS estimates (id INTEGER PRIMARY KEY, title TEXT, contact_id INTEGER, job_id INTEGER, quote_id INTEGER, business TEXT, trade TEXT, location TEXT, description TEXT, status TEXT NOT NULL DEFAULT 'draft', settings TEXT, result TEXT, ai_model TEXT, ai_error TEXT, created_by INTEGER, created_at TEXT NOT NULL DEFAULT (datetime('now')), updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS estimates_job ON estimates(job_id);
+CREATE INDEX IF NOT EXISTS estimates_quote ON estimates(quote_id);
+CREATE TABLE IF NOT EXISTS estimate_files (id INTEGER PRIMARY KEY, estimate_id INTEGER NOT NULL, name TEXT, mime TEXT NOT NULL, data TEXT, ai_text TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE INDEX IF NOT EXISTS estfiles_est ON estimate_files(estimate_id);
+CREATE TABLE IF NOT EXISTS price_book (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT UNIQUE NOT NULL, unit TEXT, cost REAL NOT NULL, supplier TEXT, kind TEXT NOT NULL DEFAULT 'material', updated_at TEXT NOT NULL DEFAULT (datetime('now')));

@@ -122,7 +122,7 @@
   var GROUPS = [
     ['pipeline', [['pipeline', 'Pipeline', '#/pipeline'], ['calls', 'Call list', '#/calls']]],
     ['contacts', [['leads', 'Leads', '#/leads'], ['customers', 'Customers', '#/customers'], ['all', 'Everyone', '#/all']]],
-    ['jobs', [['jobs', 'Jobs', '#/jobs'], ['quotes', 'Quotes', '#/quotes']]],
+    ['jobs', [['jobs', 'Jobs', '#/jobs'], ['quotes', 'Quotes', '#/quotes'], ['estimates', 'AI quotes', '#/estimates'], ['pricebook', 'My prices', '#/pricebook']]],
     ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports']]],
     ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails']]],
     ['marketing', [['addleads', 'Find leads', '#/addleads'], ['ads', 'Facebook ads', '#/ads']]],
@@ -312,7 +312,7 @@
         }).join('') + '</div></section>' : '') +
         '<section class="card"><div class="bar"><h2>Jobs and quotes</h2><a class="btn solid sm" href="#/newjob/' + c.id + '">+ New job or quote</a></div>' +
         (d.jobs.map(jobRow).join('') || '<p class="muted">No jobs yet.</p>') + '</section>' +
-        (d.quotes ? '<section class="card"><div class="bar"><h2>Quotes</h2><button class="btn sm" id="mkq">+ New quote</button></div>' + (d.quotes.map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('') || '<p class="muted">No quotes yet.</p>') + '</section>' +
+        (d.quotes ? '<section class="card"><div class="bar"><h2>Quotes</h2><div class="acts"><a class="btn sm" href="#/newestimate/c' + c.id + '">AI quote</a><button class="btn sm" id="mkq">+ New quote</button></div></div>' + (d.quotes.map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('') || '<p class="muted">No quotes yet.</p>') + '</section>' +
           '<section class="card"><h2>Their customer page</h2><p class="muted small">One private link where ' + esc(String(c.name).split(' ')[0]) + ' sees their quotes, visits and invoices, approves quotes and asks for new work. Requests land here in Notes with a follow-up for today.</p>' +
           '<div class="acts"><button class="btn" id="pcopy">' + (d.portal ? 'Copy the link' : 'Make the link') + '</button>' + (c.phone ? '<button class="btn" id="ptext">Text it</button>' : '') + (c.email ? '<button class="btn" id="pmail">Email it</button>' : '') +
           (d.portal ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(portalLink(d.portal)) + '">See what they see</a><button class="btn" id="poff">Turn the link off</button>' : '') + '</div></section>' : '') +
@@ -438,7 +438,7 @@
         '<section class="card"><h2>Billing</h2>' + ((d.invoices || []).map(function (v) {
           return '<a class="row" href="#/invoice/' + v.id + '"><div class="row-main"><b>' + esc(v.number) + '</b><span class="sub">' + esc(v.status === 'paid' ? 'Paid' : v.due_date ? 'Due ' + nice(v.due_date) : '') + '</span></div><div class="row-side"><span class="pill inv-' + invState(v) + '">' + esc(invState(v) === 'overdue' ? 'Overdue' : label(INV_ST, v.status)) + '</span><span class="amt">' + money(v.total) + '</span></div></a>'; }).join('') || '<p class="muted">No invoice yet.</p>') +
           ((d.quotes || []).map(function (q) { return '<a class="row" href="#/quote/' + q.id + '"><div class="row-main"><b>Quote ' + esc(q.number) + '</b></div><div class="row-side">' + qPill(q) + '<span class="amt">' + qRange(q) + '</span></div></a>'; }).join('')) +
-          (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button>' : '') +
+          (!tech && j.status === 'quote' && !(d.quotes || []).some(function (q) { return q.status === 'draft' || q.status === 'sent'; }) ? '<button class="btn wide" id="mkq">Make a quote to send</button><a class="btn wide" href="#/newestimate/c' + j.contact_id + '/j' + j.id + '">AI quote from photos and prints</a>' : '') +
           ((d.invoices || []).some(function (v) { return v.status !== 'void'; }) ? '' : '<button class="btn solid wide" id="mkinv">Make invoice</button>') + '</section>' +
         '<section class="card"><div class="bar"><h2>Photos</h2><label class="btn solid sm">Add photo<input type="file" accept="image/*" capture="environment" id="phin" hidden multiple></label></div><div id="phbox"><p class="muted small">Loading photos...</p></div><p class="muted small">Tap Ask Jarvis on a photo for a breakdown of what it shows and what to check next. It is a second opinion, so check it yourself.</p></section>' +
         (function () {
@@ -464,6 +464,7 @@
             (!tech && j.amount != null ? '<p class="kv">Price ' + money(j.amount) + ' − costs ' + money(sum) + ' = <b>profit ' + money(j.amount - sum) + '</b>' + (j.amount ? ' (' + Math.round((j.amount - sum) / j.amount * 100) + '%)' : '') + '</p>' : costs.length ? '<p class="kv">Costs ' + money(sum) + '</p>' : '') +
             '<form id="costf" class="costf"><select name="kind">' + opts([['parts', 'Parts'], ['materials', 'Materials'], ['labor', 'Helper labor'], ['equipment', 'Equipment rental'], ['other', 'Other']], 'parts') + '</select><input name="description" maxlength="200" placeholder="What, like brake pads from O\'Reilly" required><input name="amount" inputmode="decimal" maxlength="12" placeholder="$" required><button class="btn sm" type="submit">Add</button></form></section>';
         })() +
+        (tech ? '' : '<div id="jbudget"></div>') +
         '<section class="card"><h2>Service location</h2>' + (loc ? '<p>' + esc(loc) + (j.location ? '' : ' <span class="muted small">(client address)</span>') + '</p>' +
           '<iframe class="map" loading="lazy" referrerpolicy="no-referrer-when-downgrade" title="Map" src="https://www.google.com/maps?q=' + encodeURIComponent(loc) + '&output=embed"></iframe>' +
           '<a class="btn wide" target="_blank" rel="noopener" href="' + esc(mapsQ(loc)) + '">Open in Google Maps</a>'
@@ -509,6 +510,7 @@
       var co = document.getElementById('clkout'); if (co) co.addEventListener('click', function () { var nt = prompt('Anything to note about this visit? (optional)', ''); if (nt === null) return; api('jobs/' + j.id + '/clock', { method: 'POST', body: { action: 'out', note: nt } }).then(function () { toast('Timer stopped'); return job(j.id); }).catch(fail); });
       var cf = document.getElementById('costf'); if (cf) cf.addEventListener('submit', function (e) { e.preventDefault(); api('jobs/' + j.id + '/costs', { method: 'POST', body: formData(cf) }).then(function () { toast('Cost added'); return job(j.id); }).catch(fail); });
       [].forEach.call(view.querySelectorAll('[data-rmcost]'), function (b) { b.addEventListener('click', function () { if (!confirm('Remove this cost?')) return; api('jobs/' + j.id + '/costs/' + b.getAttribute('data-rmcost'), { method: 'DELETE' }).then(function () { return job(j.id); }).catch(fail); }); });
+      if (!tech) jobBudget(j.id, document.getElementById('jbudget'));
       var mq = document.getElementById('mkq'); if (mq) mq.addEventListener('click', function () { mq.disabled = true; makeQuote({ job_id: j.id }).catch(function (e) { mq.disabled = false; fail(e); }); });
       var mi = document.getElementById('mkinv'); if (mi) mi.addEventListener('click', function () { mi.disabled = true; makeInvoice(j.id).catch(function (e) { mi.disabled = false; fail(e); }); });
       var omw = document.getElementById('omw');
@@ -1807,7 +1809,7 @@
     setTab('quotes'); status = status || 'open';
     return api('quotes?status=' + status).then(function (d) {
       var s = d.summary;
-      view.innerHTML = '<div class="bar"><h1>Quotes</h1></div>' +
+      view.innerHTML = '<div class="bar"><h1>Quotes</h1><a class="btn solid sm" href="#/newestimate">+ AI quote from photos</a></div>' +
         '<div class="stats"><a class="stat" href="#/quotes/draft"><b>' + s.drafts + '</b><span>Drafts to send</span></a><a class="stat" href="#/quotes/sent"><b>' + s.waiting + '</b><span>Waiting on the customer</span></a>' +
         '<a class="stat" href="#/quotes/approved"><b>' + s.won_month + '</b><span>Approved this month</span></a><a class="stat" href="#/quotes/declined"><b>' + s.lost_month + '</b><span>Declined this month</span></a></div>' +
         '<div class="chips">' + [['open', 'Open'], ['draft', 'Drafts'], ['sent', 'Waiting'], ['approved', 'Approved'], ['declined', 'Declined'], ['all', 'All']].map(function (x) {
@@ -2070,6 +2072,10 @@
       case 'ads': p = ads(); break;
       case 'ad': p = ad(h[1]); break;
       case 'quote': p = quote(h[1]); break;
+      case 'estimates': p = estimates(); break;
+      case 'estimate': p = estimate(h[1]); break;
+      case 'newestimate': p = newEstimate(h[1], h[2]); break;
+      case 'pricebook': p = priceBook(); break;
       case 'calls': p = calls(h[1], h[2]); break;
       case 'calendar': p = calendar(h[1]); break;
       case 'import': p = importLeads(); break;
@@ -2078,6 +2084,7 @@
     }
     Promise.resolve(p).catch(function (e) { if (e && e.message === 'signed out') return; view.innerHTML = '<section class="card"><p>' + esc(e && e.message ? e.message : 'Something went wrong.') + '</p><a class="btn" href="#/">Back to home</a></section>'; });
   }
+  /*@include estimates.js*/
   var side = document.getElementById('side'), scrim = document.getElementById('scrim'), mb = document.getElementById('menubtn');
   function menu(open) { document.body.classList.toggle('menu-open', open); mb.setAttribute('aria-expanded', open ? 'true' : 'false'); }
   mb.addEventListener('click', function () { menu(!document.body.classList.contains('menu-open')); });
