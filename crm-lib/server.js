@@ -19,7 +19,7 @@ const SEC_HEADERS = {
   'Cache-Control': 'no-store, private',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' https://overpass-api.de https://overpass.kumi.systems https://overpass.private.coffee; frame-src https://www.google.com https://maps.google.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
 };
 const withSec = (headers = {}) => ({ ...SEC_HEADERS, ...headers });
 const json = (obj, status = 200, extra = {}) => new Response(JSON.stringify(obj), { status, headers: withSec({ 'Content-Type': 'application/json', ...extra }) });
@@ -235,7 +235,7 @@ async function handleResetText(req, db, env) {
     db.prepare("INSERT INTO reset_codes (code_hash, user_id, expires_at) VALUES (?, ?, datetime('now', '+15 minutes'))").bind(await sha256(code.replace(/-/g, '')), u.id),
   ]);
   try { await twilio(conf, '/Messages.json', { To: conf.forward, From: conf.from, Body: 'Your J&J CRM reset code is ' + code + '. It works for 15 minutes. If you did not ask for it, ignore this text.' }); }
-  catch { return json({ ok: false, error: 'The text did not go out. Try again in a minute.' }, 502); }
+  catch { return json({ ok: false, error: 'The text did not go out. Try again in a minute.' }, 424); }
   return done;
 }
 function newResetCode() {
@@ -600,10 +600,10 @@ async function api(req, db, user, parts, url, env, context) {
       if (!env.AI) return json({ ok: false, error: 'Jarvis is not switched on yet.' }, 503);
       const sys = `You write Facebook and Instagram ads for J&J Coastal Complete, a small local business in Madeira Beach, Florida owned by Jaden Meadows. Write like a real local tradesman: plain, friendly, specific, no hype, no fake claims, no made-up reviews, discounts or guarantees unless the brief gives them. Follow Meta ad rules: no personal attributes ("Are you..."), no before-and-after body claims. Reply with ONLY JSON: {"variants":[{"headline":"max 40 chars","primary_text":"2 to 4 short lines","description":"max 30 chars","cta":"Get quote|Call now|Send message|Learn more|Book now"}]} with 3 variants.\n\n${KNOWLEDGE}`;
       const u = `Brief:\nBusiness: ${a.business || 'J&J Coastal'}\nService: ${a.service || ''}\nGoal: ${a.goal || 'leads'}\nArea: ${a.area || 'Pinellas County beaches'}\nWho it is for: ${a.audience || ''}\nJaden's notes: ${oneLine(body.notes || a.notes || '', 600)}`;
-      let out; try { out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: u }], max_tokens: 900, temperature: 0.6, response_format: { type: 'json_object' } }); } catch { return json({ ok: false, error: 'Jarvis could not write it just now. Try again in a minute.' }, 502); }
+      let out; try { out = await env.AI.run('@cf/meta/llama-3.3-70b-instruct-fp8-fast', { messages: [{ role: 'system', content: sys }, { role: 'user', content: u }], max_tokens: 900, temperature: 0.6, response_format: { type: 'json_object' } }); } catch { return json({ ok: false, error: 'Jarvis could not write it just now. Try again in a minute.' }, 424); }
       let v = []; try { const r = typeof out.response === 'string' ? JSON.parse(out.response) : out.response; v = (r && r.variants) || []; } catch {}
       v = v.slice(0, 3).map((x) => ({ headline: oneLine(x.headline, 80), primary_text: clip(x.primary_text, 1500), description: oneLine(x.description, 120), cta: oneLine(x.cta, 30) })).filter((x) => x.headline || x.primary_text);
-      if (!v.length) return json({ ok: false, error: 'Jarvis could not write it just now. Try again.' }, 502);
+      if (!v.length) return json({ ok: false, error: 'Jarvis could not write it just now. Try again.' }, 424);
       return json({ ok: true, variants: v });
     }
   }
@@ -615,7 +615,7 @@ async function api(req, db, user, parts, url, env, context) {
     try {
       const out = await env.AI.run('@cf/openai/whisper', { audio: [...unb64(b64s)] });
       return json({ ok: true, text: clip(out && out.text, 4000) });
-    } catch { return json({ ok: false, error: 'Could not hear that. Try again.' }, 502); }
+    } catch { return json({ ok: false, error: 'Could not hear that. Try again.' }, 424); }
   }
   if (res === 'tasks') {
     const mine = isTech ? ' AND t.created_by = ' + Number(user.id) : '';
@@ -803,7 +803,7 @@ async function api(req, db, user, parts, url, env, context) {
       }
       const r = await placesSearch(key, token ? { textQuery: query, pageSize: 20, pageToken: token } : { textQuery: query, pageSize: 20 });
       await setKV(db, countKey, String(used + 1)).run();
-      if (!r.ok) return json({ ok: false, error: 'Google search failed: ' + (r.error || 'try again') }, 502);
+      if (!r.ok) return json({ ok: false, error: 'Google search failed: ' + (r.error || 'try again') }, 424);
       const phones = new Set((await db.prepare("SELECT phone FROM contacts WHERE phone IS NOT NULL AND phone <> ''").all()).results.map((x) => String(x.phone).replace(/\D/g, '').slice(-10)));
       const results = (r.data.places || []).filter((p) => p.businessStatus !== 'CLOSED_PERMANENTLY').map((p) => {
         const ph = (p.nationalPhoneNumber || '').replace(/\D/g, '').slice(-10);
@@ -959,7 +959,7 @@ async function api(req, db, user, parts, url, env, context) {
     const c = await db.prepare('SELECT value FROM settings WHERE key = ?').bind(key).first();
     if (c) return text(c.value, 'application/json');
     const topo = await usAtlas();
-    if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 502);
+    if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 424);
     const out = JSON.stringify({ ok: true, state: st, ...countySvg(topo, st) });
     await db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(key, out).run();
     return text(out, 'application/json');
@@ -981,7 +981,7 @@ async function api(req, db, user, parts, url, env, context) {
       if (!county) { const row = await db.prepare('SELECT name, bbox, rings FROM geo_counties WHERE fips = ?').bind(fips).first().catch(() => null); if (row) county = { name: row.name, bbox: JSON.parse(row.bbox), rings: JSON.parse(row.rings) }; }
       if (!county) {
         const topo = await usAtlas();
-        if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 502);
+        if (!topo) return json({ ok: false, error: 'The county map could not load. Try again in a minute.' }, 424);
         county = countyRings(topo, fips);
         if (!county) return json({ ok: false, error: 'That county was not found.' }, 404);
         await db.prepare('INSERT OR IGNORE INTO geo_counties (fips, name, bbox, rings) VALUES (?, ?, ?, ?)').bind(fips, county.name, JSON.stringify(county.bbox), JSON.stringify(county.rings)).run().catch(() => {});
@@ -992,9 +992,13 @@ async function api(req, db, user, parts, url, env, context) {
       for (const k of cats) for (const q of SCAN_CATS[k].q) parts.push(`${q}["name"]${bb};`);
       if (words.length >= 3) parts.push(`nwr["name"~"${words.replace(/["\\]/g, '')}",i]${bb};`);
       const ql = `[out:json][timeout:50];(${parts.join('')});out center tags 600;`;
-      // OpenStreetMap's free Overpass servers: try the main one, then a mirror if it is busy or down.
+      // The phone or computer asks the free map servers itself (they often turn away cloud servers), then sends the list here.
+      if (body.plan) return json({ ok: true, ql, hosts: OVERPASS });
       let data = null, lastErr = '';
-      for (const host of OVERPASS) {
+      if (Array.isArray(body.osm) && !body.osm_err) data = { elements: body.osm.slice(0, 1500) };
+      if (body.osm_err) lastErr = oneLine(body.osm_err, 40);
+      // OpenStreetMap's free Overpass servers: try the main one, then a mirror if it is busy or down.
+      if (!data && !body.osm_err) for (const host of OVERPASS) {
         try {
           const r = await fetch(host, { method: 'POST', signal: AbortSignal.timeout(55000), headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'JJ-CRM/1.0 (small business CRM; crm.jjcoastalcomplete.pro)' }, body: 'data=' + encodeURIComponent(ql) });
           if (r.ok) { data = await r.json(); break; }
@@ -1002,7 +1006,7 @@ async function api(req, db, user, parts, url, env, context) {
         } catch (e) { lastErr = e && e.name === 'TimeoutError' ? 'took too long' : 'no answer'; }
       }
       const gkey = await googleKey(db, env);
-      if (!data && !gkey) return json({ ok: false, error: lastErr === 'busy' ? 'The map data servers are busy. Wait a minute and try again.' : lastErr === 'took too long' ? 'That search was too big for the map data servers. Pick fewer kinds of business, or a smaller county.' : 'The map data servers did not answer (' + lastErr + '). Try again in a minute.' }, 502);
+      if (!data && !gkey) return json({ ok: false, error: lastErr === 'busy' ? 'The map data servers are busy. Wait a minute and try again.' : lastErr === 'took too long' ? 'That search was too big for the map data servers. Pick fewer kinds of business, or a smaller county.' : 'The map data servers did not answer (' + lastErr + '). Try again in a minute.' }, 424);
       const seen = new Set(), results = [];
       const catOf = (tags) => { for (const k of cats) if (SCAN_CATS[k].match(tags)) return SCAN_CATS[k].label; return words ? 'Name has "' + words + '"' : ''; };
       for (const el of (data && data.elements) || []) {
@@ -1037,7 +1041,7 @@ async function api(req, db, user, parts, url, env, context) {
         }
         await setKV(db, countKey, String(used)).run();
       }
-      if (!results.length && !data) return json({ ok: false, error: 'The map data servers did not answer and Google found nothing. Try again in a minute.' }, 502);
+      if (!results.length && !data) return json({ ok: false, error: 'The map data servers did not answer and Google found nothing. Try again in a minute.' }, 424);
       results.sort((a, b) => (b.phone ? 1 : 0) + (b.website ? 1 : 0) - (a.phone ? 1 : 0) - (a.website ? 1 : 0) || a.name.localeCompare(b.name));
       const what = [...cats.map((k) => SCAN_CATS[k].label), words ? '"' + words + '"' : ''].filter(Boolean).join(', ');
       const r = await db.prepare('INSERT INTO scans (state, county, fips, what, goal, found, created_by) VALUES (?, ?, ?, ?, ?, ?, ?)').bind(fips.slice(0, 2), county.name, fips, what, orNull(oneLine(body.goal, 60)), results.length, user.id).run();
@@ -1679,7 +1683,7 @@ async function api(req, db, user, parts, url, env, context) {
           const bytes = [...unb64(ph.data)];
           const v = await env.AI.run('@cf/llava-hf/llava-1.5-7b-hf', { image: bytes, prompt: 'Describe this job-site photo for a tradesman: the equipment or part, make or model if readable, its condition, and any visible damage, wear, leaks, rust or loose parts. Be specific and short.', max_tokens: 350 });
           seen = String((v && (v.description || v.response)) || '').trim();
-        } catch (e) { return json({ ok: false, error: 'Jarvis could not read the photo just now. Try again in a minute.' }, 502); }
+        } catch (e) { return json({ ok: false, error: 'Jarvis could not read the photo just now. Try again in a minute.' }, 424); }
         let answer = seen;
         try {
           const sys = `You are Jarvis, the assistant for J&J Coastal Complete (handyman, mobile mechanic for cars, trucks, boats and jet skis, and J&J Industrial Worx millwright work). A photo from a job was described by an image model (it can be wrong). Using that description and the job details, explain in plain words what the job likely is, what to check next, likely parts or tools, safety notes, and answer Jaden's question if he asked one. Say clearly when you are unsure. Keep it under 180 words, short lines, no markdown headers.\n\n${KNOWLEDGE}`;
@@ -1837,7 +1841,7 @@ async function api(req, db, user, parts, url, env, context) {
       const focus = /^\d+$/.test(String(body.contact_id || '')) ? Number(body.contact_id) : null;
       const apply = isOwner ? (acts) => applyJarvis(db, user, acts) : null;
       try { return json({ ok: true, ...(await ask(env, db, user, qn, focus, apply)) }); }
-      catch (e) { console.log('brain error', e && e.message); return json({ ok: false, error: 'The assistant could not answer just now. Try again in a minute.' }, 502); }
+      catch (e) { console.log('brain error', e && e.message); return json({ ok: false, error: 'The assistant could not answer just now. Try again in a minute.' }, 424); }
     }
     if (m === 'DELETE') { await db.prepare('DELETE FROM brain_messages').run(); return json({ ok: true }); }
   }

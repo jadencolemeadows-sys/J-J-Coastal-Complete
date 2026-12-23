@@ -1561,7 +1561,26 @@
         var list = Object.keys(cats).filter(function (k) { return cats[k]; }), words = document.getElementById('scwords').value.trim();
         if (!list.length && words.length < 3) { toast('Pick what to look for, or type a word.', true); return; }
         var btn = document.getElementById('scgo'); btn.disabled = true; btn.textContent = 'Scanning ' + picked.name + ' County...';
-        api('scan', { method: 'POST', body: { fips: picked.fips, categories: list, words: words, goal: goal } }).then(function (r) { btn.disabled = false; btn.textContent = 'Scan again'; show(r); }).catch(function (e) { btn.disabled = false; btn.textContent = 'Scan ' + picked.name + ' County'; fail(e); });
+        var q = { fips: picked.fips, categories: list, words: words, goal: goal };
+        api('scan', { method: 'POST', body: Object.assign({ plan: 1 }, q) }).then(function (p) { return osmFetch(p.ql, p.hosts || [], 0); }).then(function (o) {
+          return api('scan', { method: 'POST', body: Object.assign(o, q) });
+        }).then(function (r) { btn.disabled = false; btn.textContent = 'Scan again'; show(r); }).catch(function (e) { btn.disabled = false; btn.textContent = 'Scan ' + picked.name + ' County'; fail(e); });
+      }
+      // Free OpenStreetMap business data, asked for straight from this device; keeps only what the CRM uses.
+      function osmFetch(ql, hosts, i) {
+        if (i >= hosts.length) return Promise.resolve({ osm: [], osm_err: 'no answer' });
+        var ctl = window.AbortController ? new AbortController() : null, tm = setTimeout(function () { if (ctl) ctl.abort(); }, 55000);
+        return fetch(hosts[i], { method: 'POST', body: 'data=' + encodeURIComponent(ql), headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: ctl ? ctl.signal : undefined }).then(function (r) {
+          if (!r.ok) throw new Error(r.status === 429 ? 'busy' : 'status ' + r.status);
+          return r.json();
+        }).then(function (d) {
+          clearTimeout(tm);
+          var KEEP = ['name', 'shop', 'craft', 'amenity', 'industrial', 'man_made', 'landuse', 'building', 'office', 'leisure', 'tourism', 'service', 'product', 'phone', 'contact:phone', 'email', 'contact:email', 'website', 'contact:website', 'addr:housenumber', 'addr:street', 'addr:city', 'addr:postcode'];
+          return { osm: (d.elements || []).filter(function (el) { return el.tags && el.tags.name; }).slice(0, 1500).map(function (el) {
+            var t = {}; KEEP.forEach(function (k) { if (el.tags[k] != null) t[k] = String(el.tags[k]).slice(0, 200); });
+            return { lat: el.lat != null ? el.lat : el.center && el.center.lat, lon: el.lon != null ? el.lon : el.center && el.center.lon, tags: t };
+          }) };
+        }).catch(function () { clearTimeout(tm); return osmFetch(ql, hosts, i + 1); });
       }
       function show(r) {
         resBox.hidden = false;
