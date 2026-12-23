@@ -1,4 +1,22 @@
-# J&J business agent (Google Cloud)
+# J&J agents (Google Cloud)
+
+Six Cloud Run jobs in the project `jj-crm-518218` ("JJ CRM"), one image, all set up by `setup.sh`.
+None of them sends email, texts, invoices or quotes, or spends money: they only draft and file in the CRM.
+
+| Job | Runs (Florida time) | What it does |
+|---|---|---|
+| jj-agent | daily 6:30 AM | morning report + Florida welding/millwright project search (main.py) |
+| jj-followup | weekdays 8, 12, 4 | reply drafts for answers, quote check-ins, texts, cold-email follow-ups (team.py followup) |
+| jj-bids | daily 7 AM | open Florida public bids, saved with due-date tasks (team.py bids) |
+| jj-estimator | weekdays 9, 2 | budget takeoff + draft quote for leads that asked for a price (team.py estimator) |
+| jj-billing | weekdays 7:30 AM | draft invoices for finished jobs, late-payment reminder drafts, deposit matches (team.py money) |
+| jj-contracts | weekdays 10 AM | Tampa Bay shops, marinas, kitchens, plants, property managers as prospects + intro drafts (team.py contracts) |
+
+CRM side: crm-lib/team.js (routes /crm/agent/team/*, same Google ID token check as below). Estimator margin and labor cost:
+settings key `agent_estimator` (JSON, default labor_cost 45, margin_pct 25, contingency_pct 5).
+Pause one: `gcloud scheduler jobs pause jj-contracts-schedule --location us-east1`.
+
+## Business agent (main.py)
 
 Runs once a day at 6:30 AM Florida time as the Cloud Run job `jj-agent` in the Google Cloud project
 `jj-crm-518218` ("JJ CRM"), started by the Cloud Scheduler job `jj-agent-morning`.
