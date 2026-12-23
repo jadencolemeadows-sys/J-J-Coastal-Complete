@@ -8,7 +8,7 @@
   var JOB_ST = [['quote', 'Quote'], ['scheduled', 'Scheduled'], ['in_progress', 'In progress'], ['done', 'Done'], ['invoiced', 'Invoiced'], ['paid', 'Paid'], ['lost', 'Lost']];
   var TRADES = ['Industrial / Millwright', 'Mobile mechanic', 'Marine', 'Handyman / home', 'Welding', 'HVAC', 'Plumbing', 'Cleaning', 'Junk removal'];
   var SOURCES = ['Phone call', 'Text', 'Email', 'Intro email', 'Website form', 'Emergency form', 'Facebook', 'Google', 'Referral', 'Walk-up', 'Other'];
-  var NOTE_KIND = { email_out: 'Email sent', email_in: 'Reply', bounce: 'Bounced', auto_reply: 'Auto-reply', text_out: 'Text sent', call_out: 'Call', email_draft: 'Email written' };
+  var NOTE_KIND = { email_out: 'Email sent', email_in: 'Reply', bounce: 'Bounced', auto_reply: 'Auto-reply', text_out: 'Text sent', call_out: 'Call', email_draft: 'Email written', agent_find: 'Project found' };
   function smsLink(phone, body) { return 'sms:' + tel(phone) + '?&body=' + encodeURIComponent(body); }
   function sendText(t, done) {
     location.href = smsLink(t.phone, t.body);
@@ -175,6 +175,7 @@
       var follow = d.follow_contacts.map(contactRow).join('') + d.follow_jobs.map(jobRow).join('');
       view.innerHTML =
         '<div class="bigacts"><a class="bigbtn" href="#/import"><b>Upload leads</b><span>Spreadsheet or paste a list</span></a><a class="bigbtn alt" href="#/addleads"><b>Scan a county</b><span>Find businesses on the map</span></a><a class="bigbtn alt" href="#/tracker"><b>Job tracker</b><span>Map, ETA, who is on the way</span></a><a class="bigbtn alt" href="#/new/lead"><b>+ Add a lead</b><span>One person or business</span></a></div>' +
+        '<div id="agentcard"></div>' +
         tasksCard(d.tasks || []) +
         '<div class="stats">' +
         '<a class="stat" href="#/leads"><b>' + d.counts.open_leads + '</b><span>Open leads</span></a>' +
@@ -194,6 +195,7 @@
         '<a class="leadbar" href="#/addleads">Add leads / Scrape data</a>';
       [].forEach.call(view.querySelectorAll('[data-send]'), function (b) { b.addEventListener('click', function () { sendText(d.texts[+b.getAttribute('data-send')], function () { setTimeout(home, 800); }); }); });
       [].forEach.call(view.querySelectorAll('[data-skip]'), function (b) { b.addEventListener('click', function () { api('texts/' + b.getAttribute('data-skip'), { method: 'POST', body: { status: 'skipped' } }).then(home).catch(fail); }); });
+      fillAgentCard();
       hookTasks(home);
       [].forEach.call(view.querySelectorAll('[data-rv]'), function (b) { b.addEventListener('click', function () {
         api('settings').then(function (st) {
@@ -2029,6 +2031,69 @@
     else location.hash = '#/brain';
   });
 
+
+  // ---------- Agent: the morning report and Florida projects the Google Cloud agent found ----------
+  function mdLite(src) {
+    var out = [], list = false;
+    String(src || '').split('\n').forEach(function (line) {
+      var t = esc(line).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+      var li = /^\s*[-*]\s+(.*)$/.exec(t);
+      if (li) { if (!list) { out.push('<ul>'); list = true; } out.push('<li>' + li[1] + '</li>'); return; }
+      if (list) { out.push('</ul>'); list = false; }
+      var hd = /^(#{1,3})\s+(.*)$/.exec(t);
+      if (hd) out.push('<h3>' + hd[2] + '</h3>');
+      else if (t.trim()) out.push('<p>' + t + '</p>');
+    });
+    if (list) out.push('</ul>');
+    return out.join('');
+  }
+  function fillAgentCard() {
+    var box = document.getElementById('agentcard'); if (!box || ME.role === 'tech') return;
+    api('agent').then(function (d) {
+      var r = d.reports && d.reports[0]; if (!r || !box.isConnected) return;
+      var fresh = (Date.now() - new Date(r.created_at.replace(' ', 'T') + 'Z').getTime()) < 36 * 3600e3;
+      if (!fresh) return;
+      var newFinds = (d.finds || []).filter(function (f) { return f.status === 'new'; }).length;
+      var first = String(r.body).split('\n').filter(function (l) { return l.trim() && !/^#/.test(l); }).slice(0, 3).join('\n');
+      box.innerHTML = '<section class="card agentcard"><h2>' + esc(r.title || 'Morning report') + '</h2>' + mdLite(first) + '<div class="acts"><a class="btn solid sm" href="#/agent">Read the full report</a>' + (newFinds ? '<a class="btn sm" href="#/agent/projects">' + newFinds + ' new project' + (newFinds > 1 ? 's' : '') + ' found</a>' : '') + '</div></section>';
+    }).catch(function () {});
+  }
+  var FIND_ST = [['new', 'New'], ['working', 'Working on it'], ['bid', 'Bid sent'], ['dismissed', 'Not for us']];
+  function agentPage(which) {
+    if (ME.role === 'tech') { location.hash = '#/'; return; }
+    setTab('agent');
+    return api('agent').then(function (d) {
+      var tab = which === 'projects' ? 'projects' : which === 'past' ? 'past' : 'today';
+      var chip = function (k, l) { return '<a class="chip' + (tab === k ? ' on' : '') + '" href="#/agent/' + k + '">' + l + '</a>'; };
+      var head = '<div class="bar"><h1>Agent</h1></div><div class="chips">' + chip('today', 'Morning report') + chip('projects', 'Projects found (' + (d.finds || []).length + ')') + chip('past', 'Past reports') + '</div>';
+      var off = d.connected ? '' : '<section class="card"><p class="muted">The agent is not switched on yet. Once it runs in Google Cloud, a report lands here every morning and the projects it finds show under Projects found.</p></section>';
+      var body = '';
+      if (tab === 'today') {
+        var r = d.reports[0];
+        body = r ? '<section class="card report"><p class="muted small">' + esc(when(r.created_at)) + '</p>' + mdLite(r.body) + '</section>' : '<section class="card"><p class="muted">No report yet.</p></section>';
+      } else if (tab === 'past') {
+        body = d.reports.length ? d.reports.map(function (r) { return '<details class="card"><summary><b>' + esc(r.title || 'Report') + '</b> <span class="muted small">' + esc(when(r.created_at)) + '</span></summary>' + mdLite(r.body) + '</details>'; }).join('') : '<section class="card"><p class="muted">No reports yet.</p></section>';
+      } else {
+        body = (d.finds || []).length ? d.finds.map(function (f) {
+          var est = f.est_high ? money(f.est_low || 0) + ' to ' + money(f.est_high) : '';
+          return '<section class="card find"><div class="note-h"><b>' + esc(f.title) + '</b>' + (f.score ? '<span class="pill">Fit ' + f.score + '/10</span>' : '') + '</div>' +
+            '<p class="sub">' + esc([f.client, f.location, est].filter(Boolean).join(' · ')) + '</p>' +
+            (f.scope ? '<p>' + esc(f.scope) + '</p>' : '') + (f.why ? '<p class="muted small">' + esc(f.why) + '</p>' : '') +
+            (f.timing || f.deadline ? '<p class="small">' + esc([f.timing, f.deadline ? 'Due ' + nice(f.deadline) : ''].filter(Boolean).join(' · ')) + '</p>' : '') +
+            '<div class="acts">' + (f.source_url ? '<a class="btn sm" href="' + esc(f.source_url) + '" target="_blank" rel="noopener noreferrer">Source</a>' : '') + (f.contact_id ? '<a class="btn sm" href="#/contact/' + f.contact_id + '">Lead</a>' : '') + (f.draft_body ? '<button class="btn sm" data-draft="' + f.id + '">Copy email draft</button>' : '') +
+            '<select data-fst="' + f.id + '">' + opts(FIND_ST, f.status) + '</select></div></section>';
+        }).join('') + '<p class="muted small pad">Found by searching Google from your Google Cloud agent. Email drafts are never sent by the agent. Copy one, check it and send it yourself.</p>' : '<section class="card"><p class="muted">No projects found yet.</p></section>';
+      }
+      view.innerHTML = head + off + body;
+      [].forEach.call(view.querySelectorAll('[data-fst]'), function (sel) { sel.addEventListener('change', function () { api('agent/find/' + sel.getAttribute('data-fst'), { method: 'POST', body: { status: sel.value } }).then(function () { toast('Saved'); if (sel.value === 'dismissed') agentPage('projects'); }).catch(fail); }); });
+      [].forEach.call(view.querySelectorAll('[data-draft]'), function (b) { b.addEventListener('click', function () {
+        var f = d.finds.filter(function (x) { return String(x.id) === b.getAttribute('data-draft'); })[0]; if (!f) return;
+        var t = (f.draft_subject ? 'Subject: ' + f.draft_subject + '\n\n' : '') + f.draft_body;
+        if (navigator.clipboard) navigator.clipboard.writeText(t).then(function () { toast('Copied'); }).catch(function () { prompt('Copy this', t); }); else prompt('Copy this', t);
+      }); });
+    });
+  }
+
   // ---------- router ----------
   function route() {
     var raw = (location.hash || '#/').slice(2), qi = raw.indexOf('?'), trade = '';
@@ -2063,6 +2128,7 @@
       case 'reports': p = reports(); break;
       case 'money': p = moneyPage(h[1]); break;
       case 'map': p = teamMap(); break;
+      case 'agent': p = agentPage(h[1]); break;
       case 'tracker': p = tracker(); break;
       case 'bank': p = bank(); break;
       case 'scan': p = scanner(h[1]); break;

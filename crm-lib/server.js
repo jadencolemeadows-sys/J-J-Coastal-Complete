@@ -9,6 +9,7 @@ import { IMPORT_BLOB } from './import-intro.js';
 import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
 import { processInbox, mailStatus } from './mailin.js';
+import { agentRoute, agentApi } from './agent.js';
 
 const COOKIE = 'jjcrm';
 const SESSION_DAYS = 30;
@@ -133,7 +134,7 @@ ${mode === 'reset' ? `<h1>Reset your password</h1><p class="muted">Enter the res
 <p class="muted small"><a href="/crm/setup">First time? Use your setup code</a></p>`}
 <p id="authmsg" class="msg" hidden></p></main><script src="/crm/login.js"></script></body></html>`;
 
-const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Job tracker</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
+const NAV = '<a href="#/" data-tab="home">Home</a><a href="#/agent" data-tab="agent">Agent</a><a href="#/pipeline" data-tab="pipeline">Pipeline</a><a href="#/calendar" data-tab="calendar">Calendar</a><a href="#/leads" data-tab="contacts">Contacts</a><a href="#/jobs" data-tab="jobs">Jobs</a><a href="#/money" data-tab="money">Money</a><a href="#/texts" data-tab="messages">Messages</a><a href="#/addleads" data-tab="marketing">Marketing</a><a href="#/tracker" data-tab="team">Job tracker</a><a href="#/brain" data-tab="brain">Jarvis</a><a href="#/settings" data-tab="settings">Settings</a><a href="#/new" class="side-add">+ Add</a><a href="#/addleads" class="side-leads">Add leads / Scrape data</a>';
 const APP_HTML = `${head('J&J CRM')}<body><div id="app">
 <header class="top"><button class="menubtn" id="menubtn" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><a href="#/new" class="btn add">+ Add</a></header>
 <aside class="side" id="side"><a href="#/" class="brand"><span>J&amp;J</span> CRM</a><select id="bizswitch" class="bizswitch" aria-label="Business"><option value="">All businesses</option><option>J&amp;J Coastal</option><option>J&amp;J Industrial Worx</option></select><nav class="sidenav">${NAV}</nav></aside>
@@ -313,6 +314,7 @@ async function api(req, db, user, parts, url, env, context) {
   const techContact = async (cid) => !!(await db.prepare('SELECT id FROM jobs WHERE contact_id = ? AND assigned_to = ?').bind(cid, user.id).first());
 
   if (res === 'me' && m === 'GET') return json({ ok: true, user: { id: user.id, username: user.username, name: user.name, role } });
+  if (res === 'agent') return agentApi(db, parts, m, body, role);
 
   if (res === 'logout' && m === 'POST') {
     await db.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(user.token_hash).run();
@@ -2493,6 +2495,8 @@ export async function handle(context) {
     const n = await processInbox(db, (msg) => notifyOffice(db, env, msg)).catch(() => 0);
     return json({ ok: true, n });
   }
+  // The Google Cloud business agent (morning report + project search). Off until its account is saved in settings.
+  if (path.startsWith('/agent/')) return agentRoute(req, db, env, path, (msg) => notifyOffice(db, env, msg));
   const isApi = path.startsWith('/api/');
   if (isApi && req.method !== 'GET' && req.headers.get('X-CRM') !== '1') return json({ ok: false, error: 'Bad request' }, 400);
   if (path === '/api/login' && req.method === 'POST') return handleLogin(req, db);
