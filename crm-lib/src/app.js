@@ -895,7 +895,7 @@
   function bubble(mg) {
     var cls = mg.status === 'draft' ? 'draft' : mg.direction === 'in' ? 'in' : 'out';
     var meta = mg.status === 'draft' ? (mg.channel === 'email' ? 'Email draft from Jarvis' : 'Draft from Jarvis, not sent') : esc(when(mg.created_at)) + (mg.direction === 'out' ? ' · ' + esc(mg.status || '') + (mg.error ? ' · ' + esc(mg.error) : '') : '');
-    return '<div class="bub ' + cls + '">' + (mg.subject ? '<b>' + esc(mg.subject) + '</b><br>' : '') + '<p>' + esc(mg.body) + '</p><span class="bmeta">' + meta + '</span>' +
+    return '<div class="bub ' + cls + '">' + (mg.subject ? '<b>' + esc(mg.subject) + '</b><br>' : '') + '<p>' + esc(mg.body) + '</p>' + ((mg.media || []).length ? '<div class="mms">' + mg.media.map(function (id) { return '<a href="/crm/api/media/' + id + '" target="_blank" rel="noopener"><img src="/crm/api/media/' + id + '" loading="lazy" alt="Photo they sent"></a>'; }).join('') + '</div>' : '') + '<span class="bmeta">' + meta + '</span>' +
       (mg.status === 'draft' ? '<div class="acts"><button class="btn solid sm" data-dsend="' + mg.id + '">' + (mg.channel === 'email' ? 'Open in Gmail' : 'Send') + '</button><button class="btn sm" data-dedit="' + mg.id + '">Edit</button><button class="btn sm" data-ddel="' + mg.id + '">Dismiss</button></div>' : '') + '</div>';
   }
   function texts() {

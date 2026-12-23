@@ -133,3 +133,7 @@ CREATE TABLE IF NOT EXISTS mail_inbox (id INTEGER PRIMARY KEY AUTOINCREMENT, mai
 ALTER TABLE payments ADD COLUMN business TEXT;
 -- County outlines for the county scan (filled once; reading one row is much cheaper than the whole US map).
 CREATE TABLE IF NOT EXISTS geo_counties (fips TEXT PRIMARY KEY, name TEXT, bbox TEXT, rings TEXT);
+
+-- Photos and files people text in (kept at Twilio, shown through the CRM).
+CREATE TABLE IF NOT EXISTS msg_media (id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, url TEXT NOT NULL, mime TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')), UNIQUE(message_id, url));
+CREATE INDEX IF NOT EXISTS msg_media_msg ON msg_media(message_id);

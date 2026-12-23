@@ -220,3 +220,4 @@ body.auth{background:var(--bg)}.authbox{border:1px solid var(--line)}
 .notice p { margin: .2rem 0; }
 .code { font-family: ui-monospace, Menlo, monospace; letter-spacing: .08em; font-size: 1.05rem; }
 .bigmap{height:auto;aspect-ratio:640/420;object-fit:cover;background:#eef2f4;display:block}
+.mms{display:flex;flex-wrap:wrap;gap:.35rem;margin:.35rem 0}.mms img{max-width:220px;max-height:260px;border-radius:10px;display:block;background:#eef2f4;object-fit:cover}

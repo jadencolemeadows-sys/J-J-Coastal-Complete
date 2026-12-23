@@ -406,6 +406,17 @@ async function api(req, db, user, parts, url, env, context) {
     return json({ ok: true, threads: rows.results, texting: !!(await twilioConf(db, env)) });
   }
 
+  if (res === 'media' && id && m === 'GET') {
+    if (isTech) return deny();
+    const row = await db.prepare('SELECT url, mime FROM msg_media WHERE id = ?').bind(id).first();
+    const conf = await twilioConf(db, env);
+    if (!row || !twilioMediaOk(row.url, conf)) return text('Not found', 'text/plain', 404);
+    const r = await fetch(row.url, { headers: { Authorization: 'Basic ' + btoa(conf.sid + ':' + conf.token) }, signal: AbortSignal.timeout(20000) }).catch(() => null);
+    if (!r || !r.ok) return text('That photo could not be loaded from Twilio.', 'text/plain', 404);
+    const type = r.headers.get('content-type') || row.mime || 'application/octet-stream';
+    const safe = /^(image\/(jpeg|png|gif|webp|heic|heif)|video\/(mp4|3gpp|quicktime)|application\/pdf)$/i.test(type) ? type : 'application/octet-stream';
+    return new Response(r.body, { headers: withSec({ 'Content-Type': safe, 'Cache-Control': 'private, max-age=86400', 'Content-Disposition': safe.startsWith('application/octet') ? 'attachment' : 'inline' }) });
+  }
   if (res === 'messages') {
     if (isTech) return deny();
     if (!id && m === 'GET') {
@@ -414,6 +425,14 @@ async function api(req, db, user, parts, url, env, context) {
       const c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(cid).first();
       if (!c) return json({ ok: false, error: 'Not found' }, 404);
       const rows = await db.prepare(`SELECT ${MSG_COLS} FROM messages m WHERE m.contact_id = ? ORDER BY m.id LIMIT 500`).bind(cid).all();
+      const conf = await twilioConf(db, env);
+      const attach = async () => {
+        const med = await db.prepare('SELECT x.id, x.message_id FROM msg_media x JOIN messages m ON m.id = x.message_id WHERE m.contact_id = ? ORDER BY x.id').bind(cid).all();
+        const by = {}; med.results.forEach((x) => { (by[x.message_id] = by[x.message_id] || []).push(x.id); });
+        rows.results.forEach((r) => { r.media = by[r.id] || []; });
+      };
+      await attach();
+      if (conf && await backfillMedia(db, conf, rows.results)) await attach();
       await db.prepare("UPDATE messages SET read_at = datetime('now') WHERE contact_id = ? AND direction = 'in' AND read_at IS NULL").bind(cid).run();
       return json({ ok: true, contact: c, messages: rows.results, texting: !!(await twilioConf(db, env)) });
     }
@@ -1960,6 +1979,26 @@ async function encKey(db, env) {
 async function seal(db, env, s) { const iv = crypto.getRandomValues(new Uint8Array(12)); const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await encKey(db, env), enc.encode(s)); return b64(iv) + '.' + b64(ct); }
 async function unseal(db, env, s) { const [a, b] = String(s).split('.'); return new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(a) }, await encKey(db, env), unb64(b))); }
 
+// Photos people text in stay at Twilio. The CRM shows them by fetching each one with the Twilio login, only for a signed-in owner or office user.
+function twilioMediaOk(u, conf) {
+  return !!conf && typeof u === 'string' && u.startsWith('https://api.twilio.com/2010-04-01/Accounts/' + conf.sid + '/Messages/') && /\/Media\/ME[0-9a-f]{32}$/i.test(u);
+}
+async function backfillMedia(db, conf, rows) {
+  // Texts that came in before photos were saved: ask Twilio which photos each one had.
+  const need = rows.filter((r) => r.direction === 'in' && r.channel === 'sms' && /\[\d+ photos?( sent, open them in Twilio)?\]$/.test(r.body || '') && !(r.media && r.media.length)).slice(-12);
+  for (const r of need) {
+    const row = await db.prepare('SELECT sid FROM messages WHERE id = ?').bind(r.id).first();
+    if (!row || !/^MM[0-9a-f]{32}$/i.test(row.sid || '')) continue;
+    try {
+      const j = await twilio(conf, '/Messages/' + row.sid + '/Media.json', null, 'GET');
+      for (const md of j.media_list || []) {
+        const mu = 'https://api.twilio.com/2010-04-01/Accounts/' + conf.sid + '/Messages/' + row.sid + '/Media/' + md.sid;
+        if (twilioMediaOk(mu, conf)) await db.prepare('INSERT OR IGNORE INTO msg_media (message_id, url, mime) VALUES (?, ?, ?)').bind(r.id, mu, oneLine(md.content_type || '', 60)).run();
+      }
+    } catch {}
+  }
+  return need.length;
+}
 async function twilioConf(db, env) {
   const rows = await db.prepare("SELECT key, value FROM settings WHERE key IN ('tw_sid','tw_token','tw_from','tw_forward')").all();
   const m = {}; rows.results.forEach((r) => { m[r.key] = r.value; });
@@ -2049,8 +2088,16 @@ async function twilioWebhook(req, db, env, path, ctx) {
       const nid = await insert(db, 'contacts', { kind: 'lead', status: 'new', name: `Text from (${d.slice(0, 3)}) ${d.slice(3, 6)}-${d.slice(6)}`, phone: fromNum, source: 'Text', business: 'J&J Coastal' });
       c = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts WHERE id = ?`).bind(nid).first();
     }
-    const media = Number(params.NumMedia || 0) > 0 ? ' [' + Number(params.NumMedia) + ' photo' + (Number(params.NumMedia) > 1 ? 's' : '') + ' sent, open them in Twilio]' : '';
-    await db.prepare("INSERT OR IGNORE INTO messages (contact_id, channel, direction, status, body, from_num, to_num, sid, author) VALUES (?, 'sms', 'in', 'received', ?, ?, ?, ?, ?)").bind(c.id, body + media, fromNum, params.To || null, params.MessageSid || null, c.name).run();
+    const nMedia = Math.min(10, Number(params.NumMedia || 0) || 0);
+    const media = nMedia > 0 ? (body ? ' ' : '') + '[' + nMedia + ' photo' + (nMedia > 1 ? 's' : '') + ']' : '';
+    const ins = await db.prepare("INSERT OR IGNORE INTO messages (contact_id, channel, direction, status, body, from_num, to_num, sid, author) VALUES (?, 'sms', 'in', 'received', ?, ?, ?, ?, ?)").bind(c.id, body + media, fromNum, params.To || null, params.MessageSid || null, c.name).run();
+    if (nMedia && ins.meta && ins.meta.changes) {
+      const mid = ins.meta.last_row_id;
+      for (let i = 0; i < nMedia; i++) {
+        const mu = String(params['MediaUrl' + i] || '');
+        if (twilioMediaOk(mu, conf)) await db.prepare('INSERT OR IGNORE INTO msg_media (message_id, url, mime) VALUES (?, ?, ?)').bind(mid, mu, oneLine(params['MediaContentType' + i] || '', 60)).run();
+      }
+    }
     const word = body.toLowerCase().replace(/[^a-z]/g, '');
     if (STOP_WORDS.includes(word)) {
       await db.prepare("UPDATE contacts SET sms_opt_in = 0, sms_opt_at = datetime('now'), sms_opt_source = 'Texted STOP', updated_at = datetime('now') WHERE id = ?").bind(c.id).run();
