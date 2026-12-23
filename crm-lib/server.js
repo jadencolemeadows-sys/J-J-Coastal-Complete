@@ -733,6 +733,34 @@ async function api(req, db, user, parts, url, env, context) {
     const routes = !!(await db.prepare("SELECT value FROM settings WHERE key = 'google_key'").first());
     return json({ ok: true, jobs: jobs.results, people: people.results, routes });
   }
+  // One Google map with a pin for each job this week and each tech on the clock. The key stays on the server.
+  if (res === 'team-map' && idStr === 'img' && m === 'GET') {
+    if (isTech) return deny();
+    const key = await googleKey(db, env);
+    if (!key) return text('', 'text/plain', 404);
+    const ck = 'maps_static_' + todayET().slice(0, 7);
+    const used = Number(((await db.prepare('SELECT value FROM settings WHERE key = ?').bind(ck).first()) || {}).value || 0);
+    if (used >= 9000) return text('', 'text/plain', 404);
+    const today = todayET();
+    const jobs = (await db.prepare(`SELECT ${JOB_COLS}, j.geo_for FROM jobs j JOIN contacts c ON c.id = j.contact_id WHERE j.scheduled_for BETWEEN ? AND ? AND j.status IN ('scheduled','in_progress','done') ORDER BY j.scheduled_for, j.start_time LIMIT 15`).bind(today, addDays(today, 6)).all()).results;
+    const marks = [];
+    for (const [i, jb] of jobs.entries()) {
+      const g = await geocodeJob(db, jb, env).catch(() => null);
+      if (g) marks.push('markers=' + encodeURIComponent('color:' + (jb.scheduled_for === today ? 'red' : 'orange') + '|label:' + (i < 9 ? String(i + 1) : 'J') + '|' + g.lat.toFixed(5) + ',' + g.lng.toFixed(5)));
+    }
+    const techs = (await db.prepare('SELECT l.lat, l.lng FROM user_locations l JOIN time_entries t ON t.user_id = l.user_id AND t.ended_at IS NULL').all()).results;
+    for (const t of techs) if (t.lat != null) marks.push('markers=' + encodeURIComponent('color:blue|label:T|' + Number(t.lat).toFixed(5) + ',' + Number(t.lng).toFixed(5)));
+    const base = await baseSpot(db, env).catch(() => null);
+    if (base) marks.push('markers=' + encodeURIComponent('color:green|label:H|' + base.lat.toFixed(5) + ',' + base.lng.toFixed(5)));
+    if (!marks.length) return text('', 'text/plain', 404);
+    await setKV(db, ck, String(used + 1)).run();
+    const r = await fetch('https://maps.googleapis.com/maps/api/staticmap?size=640x420&scale=2&maptype=roadmap&' + marks.join('&') + '&key=' + encodeURIComponent(key), { signal: AbortSignal.timeout(10000) }).catch(() => null);
+    if (!r || !r.ok || !/^image\//.test(r.headers.get('content-type') || '')) {
+      await setKV(db, 'google_last_error', new Date().toISOString().slice(0, 16) + ' staticmap ' + (r ? r.status : 0)).run().catch(() => {});
+      return text('', 'text/plain', 404);
+    }
+    return new Response(r.body, { headers: withSec({ 'Content-Type': r.headers.get('content-type'), 'Cache-Control': 'private, no-store' }) });
+  }
   if (res === 'team-map' && m === 'GET') {
     if (isTech) return deny();
     const today = todayET();

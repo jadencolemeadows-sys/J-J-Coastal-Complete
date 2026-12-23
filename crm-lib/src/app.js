@@ -126,7 +126,7 @@
     ['money', [['money', 'Overview', '#/money'], ['invoices', 'Invoices', '#/invoices'], ['bank', 'Bank', '#/bank'], ['reports', 'Reports', '#/reports']]],
     ['messages', [['texts', 'Texts', '#/texts'], ['emails', 'Emails', '#/emails']]],
     ['marketing', [['addleads', 'Find leads', '#/addleads'], ['ads', 'Facebook ads', '#/ads']]],
-    ['team', [['tracker', 'Job tracker', '#/tracker'], ['time', 'Timesheets', '#/time'], ['map', 'Team map', '#/map']]]
+    ['team', [['tracker', 'Job tracker', '#/tracker'], ['time', 'Timesheets', '#/time'], ['map', 'Map and GPS', '#/map']]]
   ];
   var TECH_OK_TABS = ['home', 'jobs', 'invoices', 'settings', 'time'];
   function setTab(t) {
@@ -1445,7 +1445,8 @@
     setTab('map');
     return api('team-map').then(function (d) {
       var on = d.people.filter(function (p) { return p.clock_job; });
-      view.innerHTML = '<div class="bar"><h1>Team map</h1><button class="btn sm" id="tmref">Refresh</button></div>' +
+      view.innerHTML = '<div class="bar"><h1>Map and GPS</h1><button class="btn sm" id="tmref">Refresh</button></div>' +
+        '<section class="card"><h2>This week on the map</h2><img class="map bigmap" id="tmimg" alt="Map of this week\'s jobs and who is on the clock" src="/crm/api/team-map/img?t=' + Date.now() + '"><p class="muted small" id="tmkey">Red pins: today\'s jobs, numbered in order. Orange: later this week. Blue T: someone on the clock. Green H: home base.</p></section>' +
         '<p class="muted pad small">You see someone here only while their job timer is running and only if they agreed to share their location. When they stop the timer, their location is removed.</p>' +
         '<section class="card"><h2>On the clock now</h2>' + (on.length ? on.map(function (p) {
           var has = p.lat != null;
@@ -1454,6 +1455,7 @@
         }).join('') : '<p class="muted">Nobody is clocked in right now.</p>') + '</section>' +
         '<section class="card list"><h2>Jobs today</h2>' + (d.jobs.map(function (j) { var loc = jobLoc(j); return '<div class="row"><div class="row-main"><a href="#/job/' + j.id + '"><b>' + (j.start_time ? esc(time12(j.start_time)) + ' · ' : '') + esc(j.title) + '</b></a><span class="sub">' + esc([j.assigned_name, j.contact_name, loc].filter(Boolean).join(' · ')) + '</span></div><div class="row-side">' + (loc ? '<a class="btn sm" target="_blank" rel="noopener" href="' + esc(mapsDir(loc)) + '">Directions</a>' : '') + '</div></div>'; }).join('') || '<p class="muted">No jobs on the schedule today.</p>') + '</section>';
       document.getElementById('tmref').addEventListener('click', function () { teamMap().catch(fail); });
+      var im = document.getElementById('tmimg'); im.addEventListener('error', function () { im.hidden = true; document.getElementById('tmkey').textContent = 'The map shows once Google is connected in Settings and a job this week has an address.'; });
     });
   }
   var geoWatch = null, geoLast = 0;
