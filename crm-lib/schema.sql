@@ -139,4 +139,4 @@ CREATE INDEX IF NOT EXISTS estimates_job ON estimates(job_id);
 CREATE INDEX IF NOT EXISTS estimates_quote ON estimates(quote_id);
 CREATE TABLE IF NOT EXISTS estimate_files (id INTEGER PRIMARY KEY, estimate_id INTEGER NOT NULL, name TEXT, mime TEXT NOT NULL, data TEXT, ai_text TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')));
 CREATE INDEX IF NOT EXISTS estfiles_est ON estimate_files(estimate_id);
-CREATE TABLE IF NOT EXISTS price_book (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT UNIQUE NOT NULL, unit TEXT, cost REAL NOT NULL, supplier TEXT, kind TEXT NOT NULL DEFAULT 'material', updated_at TEXT NOT NULL DEFAULT (datetime('now')));
+CREATE TABLE IF NOT EXISTS price_book (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT UNIQUE NOT NULL, unit TEXT, cost REAL NOT NULL, supplier TEXT, kind TEXT NOT NULL DEFAULT 'material', match TEXT, note TEXT, source TEXT NOT NULL DEFAULT 'you', updated_at TEXT NOT NULL DEFAULT (datetime('now')));

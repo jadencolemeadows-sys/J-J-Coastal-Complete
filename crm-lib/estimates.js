@@ -12,7 +12,37 @@ const MAX_IMG = 1300000; // data URL length
 const MAX_FILES = 8;
 
 const DEFAULTS = { labor_cost: 45, margin_pct: 35, contingency_pct: 5, tax_rate: 0, show: 'grouped' };
-const SUPPLIERS = ['Home Depot', "Lowe's", 'Harbor Freight', 'Linde', 'Sunbelt', 'Home Depot rental', 'Other'];
+const SUPPLIERS = ['Home Depot', "Lowe's", 'Harbor Freight', 'Linde', 'Sunbelt', 'Home Depot rental', 'Zoro', 'Other'];
+
+// Starter prices so the first AI quotes are not all guesses. Each has its source; Jaden's own saved prices replace them.
+// [name, kind, unit, cost, supplier, match words (any one group, all words in it), source note]
+const STARTER = [
+  ['E7018 1/8 in welding rod, 10 lb box', 'material', 'box', 40.22, 'Home Depot', '7018|e7018|stick rod|welding rod|electrodes|electrode', 'Home Depot online price (Forney), Nov 2026'],
+  ['ER70S-6 .035 MIG wire, 10 lb spool', 'material', 'spool', 52.35, 'Home Depot', 'er70s|mig wire|welding wire', 'Home Depot online price (RIDGID), Nov 2026'],
+  ['4-1/2 in metal grinding disc, 10 pack', 'material', 'pack', 54.70, 'Home Depot', 'grinding disc 10|grinding wheel 10|grinding discs|grinding wheels', 'Home Depot online price (Diablo 10 pack)'],
+  ['4-1/2 in metal grinding disc', 'material', 'ea', 5.47, 'Home Depot', 'grinding disc|grinding wheel', 'Home Depot online price (Diablo)'],
+  ['4-1/2 in cut and grind wheel', 'material', 'ea', 3.97, 'Home Depot', 'cut off|cutoff|cut-off|cutting wheel|cutting disc', 'Home Depot online price (Milwaukee)'],
+  ['1/2 in x 4-1/4 in wedge anchors, 25 pack', 'material', 'pack', 27.98, 'Home Depot', 'wedge anchor|concrete anchor|anchor bolt', 'Home Depot online price (Red Head), Nov 2026'],
+  ['Strut channel 1-5/8 in, 12 ga, 10 ft', 'material', 'ea', 40.34, 'Home Depot', 'strut|unistrut|superstrut', 'Home Depot online price (Superstrut)'],
+  ['Steel angle 2 x 2 x 1/4 in, A36', 'material', 'ft', 6.24, 'Other', 'angle iron|steel angle|angle 2', 'Online metal shop, cut to length (about $6.24/ft); a local steel yard is usually cheaper'],
+  ['#60 roller chain, 10 ft', 'material', 'ea', 90.89, 'Zoro', '60 roller chain|60 chain|roller chain 60', 'Zoro online price (Dayton)'],
+  ['Pillow block bearing 1-1/2 in (UCP208-24)', 'material', 'ea', 38.89, 'Zoro', 'pillow block|ucp208|bearing 1 1/2', 'Zoro online price (Tritan)'],
+  ['75/25 shielding gas refill, 125 cu ft', 'material', 'refill', 123, 'Linde', '75/25|c25|shielding gas|mix gas', 'Rough figure from a 2026 cost guide, not a Linde quote: ask your Linde store'],
+  ['Scissor lift 19 ft electric', 'rental', 'day', 200, 'Sunbelt', 'scissor 19|19 scissor|scissor lift 19|scissor lift', 'Tampa listings Dec 2026 ran $131 to $312 a day; Sunbelt public sheet $157/day, $324/week'],
+  ['Scissor lift 26 ft electric', 'rental', 'day', 219, 'Sunbelt', 'scissor 26|26 scissor|scissor 25|scissor lift 26', 'Sunbelt public price sheet (older county bid): $219/day, $383/week'],
+  ['Boom lift 40 ft', 'rental', 'day', 333, 'Sunbelt', 'boom 40|40 boom|manlift 40|boom lift', 'Sunbelt public price sheet (older county bid): $333/day, $797/week'],
+  ['Forklift 5,000 lb', 'rental', 'day', 214, 'Sunbelt', 'forklift', 'Sunbelt public price sheet (older county bid): $214/day, $500/week'],
+  ['Telehandler 6,000 lb', 'rental', 'day', 450, 'Sunbelt', 'telehandler|reach forklift|lull', '2026 national range $450 to $700 a day; Sunbelt older sheet $280/day'],
+  ['Welder 400 amp diesel, towable', 'rental', 'day', 124, 'Sunbelt', 'welder|welding machine|engine drive', 'Sunbelt public price sheet (older county bid): $124/day, $270/week'],
+  ['Generator 20 kW diesel', 'rental', 'day', 180, 'Sunbelt', 'generator', 'Sunbelt public price sheet (older county bid): $180/day, $425/week'],
+  ['Air compressor 185 CFM towable', 'rental', 'day', 128, 'Sunbelt', 'compressor', 'Sunbelt public price sheet (older county bid): $128/day, $338/week'],
+  ['Mini excavator 3,500 lb', 'rental', 'day', 223, 'Sunbelt', 'excavator', 'Sunbelt public price sheet (older county bid): $223/day, $608/week'],
+  ['Skid steer', 'rental', 'day', 233, 'Sunbelt', 'skid steer|skidsteer|bobcat', 'Sunbelt public price sheet (older county bid): $233/day, $572/week'],
+  ['Pressure washer 3,000 psi', 'rental', 'day', 86, 'Sunbelt', 'pressure washer|power washer', 'Sunbelt public price sheet (older county bid): $86/day'],
+  ['Dehumidifier', 'rental', 'day', 56, 'Sunbelt', 'dehumidifier', 'Sunbelt public price sheet (older county bid): $56/day'],
+  ['Plate compactor', 'rental', 'day', 81, 'Sunbelt', 'plate compactor|plate tamper|compactor', 'Sunbelt public price sheet (older county bid): $81/day'],
+  ['Concrete floor saw 14 in', 'rental', 'day', 95, 'Sunbelt', 'concrete saw|floor saw|walk behind saw', 'Sunbelt public price sheet (older county bid): $95/day']
+];
 
 let ready = false;
 async function ensure(db) {
@@ -23,17 +53,24 @@ async function ensure(db) {
     db.prepare('CREATE INDEX IF NOT EXISTS estimates_quote ON estimates(quote_id)'),
     db.prepare("CREATE TABLE IF NOT EXISTS estimate_files (id INTEGER PRIMARY KEY, estimate_id INTEGER NOT NULL, name TEXT, mime TEXT NOT NULL, data TEXT, ai_text TEXT, created_at TEXT NOT NULL DEFAULT (datetime('now')))"),
     db.prepare('CREATE INDEX IF NOT EXISTS estfiles_est ON estimate_files(estimate_id)'),
-    db.prepare("CREATE TABLE IF NOT EXISTS price_book (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT UNIQUE NOT NULL, unit TEXT, cost REAL NOT NULL, supplier TEXT, kind TEXT NOT NULL DEFAULT 'material', updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
+    db.prepare("CREATE TABLE IF NOT EXISTS price_book (id INTEGER PRIMARY KEY, name TEXT NOT NULL, key TEXT UNIQUE NOT NULL, unit TEXT, cost REAL NOT NULL, supplier TEXT, kind TEXT NOT NULL DEFAULT 'material', match TEXT, note TEXT, source TEXT NOT NULL DEFAULT 'you', updated_at TEXT NOT NULL DEFAULT (datetime('now')))")
   ]);
+  const seeded = await db.prepare("SELECT value FROM settings WHERE key = 'pricebook_seeded'").first();
+  if (!seeded) { await addStarters(db); await db.prepare("INSERT INTO settings (key, value) VALUES ('pricebook_seeded', datetime('now')) ON CONFLICT(key) DO NOTHING").run(); }
   ready = true;
 }
 
+async function addStarters(db) {
+  const r = await db.batch(STARTER.map(([name, kind, unit, cost, sup, match, note]) => db.prepare("INSERT OR IGNORE INTO price_book (name, key, unit, cost, supplier, kind, match, note, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'starter')")
+    .bind(name, keyOf(name) + (kind === 'rental' ? ' #rental' : ''), unit, cost, sup, kind, match, note)));
+  return r.reduce((a, x) => a + ((x.meta && x.meta.changes) || 0), 0);
+}
 const clip = (v, n) => (v == null ? '' : String(v)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').trim().slice(0, n);
 const line = (v, n) => clip(v, n).replace(/[\r\n]+/g, ' ');
 const cents = (n) => Math.round(n * 100) / 100;
 const numIn = (v, lo, hi, dflt) => { const n = parseFloat(String(v ?? '').replace(/[$,%\s]/g, '')); return Number.isFinite(n) && n >= lo && n <= hi ? n : dflt; };
 const randHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
-const keyOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.\/"]+/g, ' ').trim().replace(/\s+/g, ' ').slice(0, 120);
+const keyOf = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9.\/]+/g, ' ').trim().replace(/\s+/g, ' ').slice(0, 120);
 const parseJ = (s, d) => { try { const v = JSON.parse(s); return v == null ? d : v; } catch { return d; } };
 const todayET = () => new Date(Date.now() - 5 * 3600000).toISOString().slice(0, 10);
 const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
@@ -54,8 +91,9 @@ export function settingsOf(raw) {
 // Cleans one takeoff (from AI or from the edit screen).
 export function cleanResult(r) {
   r = r && typeof r === 'object' ? r : {};
-  const sup = (v, dflt) => { const s = line(v, 30); const hit = SUPPLIERS.find((x) => x.toLowerCase() === s.toLowerCase()); return hit || (/lowe/i.test(s) ? "Lowe's" : /harbor/i.test(s) ? 'Harbor Freight' : /linde|praxair|airgas/i.test(s) ? 'Linde' : /sunbelt|united rental/i.test(s) ? 'Sunbelt' : /home ?depot/i.test(s) ? (/rent/i.test(s) ? 'Home Depot rental' : 'Home Depot') : dflt); };
-  const src = (v) => (['ai', 'book', 'you'].includes(v) ? v : 'ai');
+  if (!Array.isArray(r.materials) && r.takeoff && typeof r.takeoff === 'object') r = { ...r.takeoff, summary: r.summary || r.takeoff.summary };
+  const sup = (v, dflt) => { const s = line(v, 30); const hit = SUPPLIERS.find((x) => x.toLowerCase() === s.toLowerCase()); return hit || (/zoro|grainger|mcmaster|motion|applied ind/i.test(s) ? 'Zoro' : /lowe/i.test(s) ? "Lowe's" : /harbor/i.test(s) ? 'Harbor Freight' : /linde|praxair|airgas/i.test(s) ? 'Linde' : /sunbelt|united rental/i.test(s) ? 'Sunbelt' : /home ?depot/i.test(s) ? (/rent/i.test(s) ? 'Home Depot rental' : 'Home Depot') : dflt); };
+  const src = (v) => (['ai', 'book', 'starter', 'you'].includes(v) ? v : 'ai');
   const materials = (Array.isArray(r.materials) ? r.materials : []).slice(0, 80).map((m) => ({
     desc: line(m && (m.desc || m.name || m.item), 160), qty: cents(numIn(m && m.qty, 0, 100000, 1)), unit: line(m && m.unit, 16) || 'ea',
     cost: cents(numIn(m && (m.cost ?? m.unit_cost ?? m.price), 0, 1000000, 0)), supplier: sup(m && m.supplier, 'Home Depot'), search: line((m && m.search) || (m && (m.desc || m.name)), 80), src: src(m && m.src)
@@ -84,26 +122,31 @@ export function totals(res, st) {
   return { materials: mat, rentals: rent, hours, labor: lab, contingency: cont, cost, bid, profit: cents(bid - cost), k };
 }
 
-// Fills prices from the price book where the item matches a saved price.
+// Fills prices from the price book where the item matches a saved price (or a starter price).
 async function applyBook(db, res) {
-  const rows = (await db.prepare('SELECT name, key, unit, cost, supplier, kind FROM price_book ORDER BY updated_at DESC LIMIT 2000').all()).results;
+  const rows = (await db.prepare("SELECT name, key, unit, cost, supplier, kind, match, source FROM price_book ORDER BY CASE source WHEN 'you' THEN 0 ELSE 1 END, updated_at DESC LIMIT 2000").all()).results;
   if (!rows.length) return res;
+  const bk = (b) => b.key.replace(/ #rental$/, '');
   const find = (desc, kind) => {
-    const k = keyOf(desc);
-    const bk = (b) => b.key.replace(/ #rental$/, '');
-    let hit = rows.find((b) => b.kind === kind && bk(b) === k);
-    if (!hit) {
-      const toks = new Set(k.split(' '));
-      hit = rows.find((b) => { if (b.kind !== kind) return false; const bt = bk(b).split(' '); return bt.length >= 2 && bt.every((t) => toks.has(t)); });
-    }
-    return hit;
+    const k = keyOf(desc), toks = new Set(k.split(' '));
+    const has = (words) => { const w = keyOf(words).split(' ').filter(Boolean); return w.length > 0 && w.every((t) => toks.has(t)); };
+    return rows.find((b) => b.kind === kind && bk(b) === k)
+      || rows.find((b) => b.kind === kind && b.source !== 'starter' && bk(b).split(' ').length >= 2 && has(bk(b)))
+      || best(rows.filter((b) => b.kind === kind && b.match), has);
   };
-  for (const m of res.materials) { if (m.src === 'you') continue; const b = find(m.desc, 'material'); if (b) { m.cost = b.cost; if (b.supplier) m.supplier = b.supplier; if (b.unit) m.unit = b.unit; m.src = 'book'; } }
-  for (const m of res.rentals) { if (m.src === 'you') continue; const b = find(m.desc, 'rental'); if (b) { m.rate = b.cost; if (b.supplier) m.supplier = b.supplier; m.src = 'book'; } }
+  const best = (list, has) => { let top = null, n = 0; for (const b of list) for (const g of b.match.split('|')) { const w = keyOf(g).split(' ').length; if (w > n && has(g)) { top = b; n = w; } } return top; };
+  const MEASURE = /^(ft|feet|lf|in|lb|lbs|sqft|sf|gal|yd|cy|m)$/i;
+  const unitOk = (b, m) => !b.unit || !m.unit || b.unit.toLowerCase() === m.unit.toLowerCase() || (!MEASURE.test(b.unit) && !MEASURE.test(m.unit));
+  for (const m of res.materials) { if (m.src === 'you') continue; const b = find(m.desc + ' ' + (m.search || ''), 'material'); if (b && unitOk(b, m)) { m.cost = b.cost; if (b.supplier) m.supplier = b.supplier; if (b.unit) m.unit = b.unit; m.src = b.source === 'starter' ? 'starter' : 'book'; } }
+  for (const m of res.rentals) { if (m.src === 'you') continue; const b = find(m.desc + ' ' + (m.search || ''), 'rental'); if (b) { m.rate = b.cost; if (b.supplier) m.supplier = b.supplier; m.src = b.source === 'starter' ? 'starter' : 'book'; } }
   return res;
 }
+async function bookForPrompt(db) {
+  const rows = (await db.prepare("SELECT name, unit, cost, supplier, kind FROM price_book ORDER BY CASE source WHEN 'you' THEN 0 ELSE 1 END, updated_at DESC LIMIT 60").all()).results;
+  return rows.map((r) => `- ${r.name}: $${r.cost} per ${r.kind === 'rental' ? 'day' : r.unit || 'ea'} (${r.supplier || 'any'})`).join('\n');
+}
 
-function systemPrompt(st, biz) {
+function systemPrompt(st, biz, book) {
   return `You are the estimator for ${biz === 'J&J Industrial Worx' ? 'J&J Industrial Worx, the industrial side of J&J Coastal Complete (millwright, welding, conveyors, pumps, food processing plant maintenance and builds)' : 'J&J Coastal Complete (handyman, home repair, mobile mechanic, marine, light construction)'} in the Tampa Bay area of Florida. Prices are 2026 retail in Florida.
 Read the job description, the photos and any drawing or print text, then write a takeoff: every material with a realistic quantity (include fasteners, consumables, waste allowance), every piece of equipment to rent with days, and the labor broken into tasks with hours and crew size. Take measurements and quantities from the prints when they are readable; say in assumptions when you guessed a size.
 Pick the supplier for each item:
@@ -114,7 +157,7 @@ Pick the supplier for each item:
 - Home Depot rental: small tool rentals (tile saws, floor sanders, small trailers, carpet cleaners).
 "search" is a short product search a buyer would type on that supplier's site, like "2x4x8 pressure treated" or "E7018 1/8 welding rod 10 lb".
 Costs are J&J's cost per unit before markup. Rental "rate" is the cost per day for one unit. Do not include labor in materials. Do not add profit; the CRM adds margin.
-Reply with ONLY JSON:
+${book ? 'Known prices J&J pays. When an item is one of these, use this exact name and price:\n' + book + '\n' : ''}Reply with ONLY JSON:
 {"trade":"...","summary":"2 to 5 plain sentences describing the work for the customer","assumptions":["..."],"questions":["things to check on site before the price is final"],"materials":[{"desc":"...","qty":1,"unit":"ea|ft|sqft|lb|gal|box|bag|sheet|roll|tank","cost":0,"supplier":"Home Depot","search":"..."}],"rentals":[{"desc":"...","qty":1,"days":1,"rate":0,"supplier":"Sunbelt","search":"..."}],"labor":[{"desc":"...","hours":0,"crew":1}]}`;
 }
 
@@ -127,14 +170,14 @@ function parseOut(out) {
   return JSON.parse(t.slice(a, b + 1));
 }
 
-async function runAI(env, est, files) {
+async function runAI(env, est, files, book) {
   const st = settingsOf(parseJ(est.settings, {}));
   const imgs = files.filter((f) => /^image\//.test(f.mime) && f.data);
   const docs = files.filter((f) => f.ai_text && !/^image\//.test(f.mime));
   let text = `Job: ${est.title || 'Untitled'}\nTrade: ${est.trade || 'not given'}\nLocation: ${est.location || 'Tampa Bay, FL'}\n\nDescription from Jaden:\n${est.description || '(none)'}\n`;
   for (const d of docs) text += `\n--- Text from the print or document "${d.name || 'file'}" ---\n${clip(d.ai_text, 12000)}\n`;
   if (imgs.length) text += `\n${imgs.length} photo${imgs.length > 1 ? 's are' : ' is'} attached (job site photos or prints).`;
-  const sys = systemPrompt(st, est.business);
+  const sys = systemPrompt(st, est.business, book);
   // 1) vision model reads the photos and writes the takeoff in one pass.
   try {
     const content = [{ type: 'text', text }].concat(imgs.slice(0, 4).map((f) => ({ type: 'image_url', image_url: { url: f.data } })));
@@ -205,15 +248,16 @@ export async function estimatesApi(req, db, user, parts, env, h) {
   // ----- price book -----
   if (res === 'pricebook') {
     if (m === 'GET') {
-      const rows = await db.prepare('SELECT id, name, unit, cost, supplier, kind, updated_at FROM price_book ORDER BY kind, name LIMIT 2000').all();
+      const rows = await db.prepare('SELECT id, name, unit, cost, supplier, kind, note, source, updated_at FROM price_book ORDER BY kind, source, name LIMIT 2000').all();
       return json({ ok: true, items: rows.results });
     }
+    if (m === 'POST' && idStr === 'starter') return json({ ok: true, added: await addStarters(db) });
     if (m === 'POST') {
       const name = line(body.name, 160), cost = numIn(body.cost, 0, 1000000, null);
       if (!name || cost == null) return json({ ok: false, error: 'Give the item a name and a price.' }, 400);
       const kind = body.kind === 'rental' ? 'rental' : 'material';
       const sup = SUPPLIERS.includes(body.supplier) ? body.supplier : null;
-      await db.prepare("INSERT INTO price_book (name, key, unit, cost, supplier, kind) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(key) DO UPDATE SET name = excluded.name, unit = excluded.unit, cost = excluded.cost, supplier = excluded.supplier, kind = excluded.kind, updated_at = datetime('now')")
+      await db.prepare("INSERT INTO price_book (name, key, unit, cost, supplier, kind, source) VALUES (?, ?, ?, ?, ?, ?, 'you') ON CONFLICT(key) DO UPDATE SET name = excluded.name, unit = excluded.unit, cost = excluded.cost, supplier = excluded.supplier, kind = excluded.kind, source = 'you', note = NULL, updated_at = datetime('now')")
         .bind(name, keyOf(name) + (kind === 'rental' ? ' #rental' : ''), line(body.unit, 16) || null, cents(cost), sup, kind).run();
       return json({ ok: true });
     }
@@ -333,7 +377,7 @@ export async function estimatesApi(req, db, user, parts, env, h) {
     if (!e.description && !(await db.prepare('SELECT id FROM estimate_files WHERE estimate_id = ? LIMIT 1').bind(id).first())) return json({ ok: false, error: 'Add a description, photos or a print first.' }, 400);
     const files = (await db.prepare('SELECT id, name, mime, data, ai_text FROM estimate_files WHERE estimate_id = ? ORDER BY id').bind(id).all()).results;
     let out;
-    try { out = await runAI(env, e, files); }
+    try { out = await runAI(env, e, files, await bookForPrompt(db)); }
     catch (err) {
       await db.prepare("UPDATE estimates SET ai_error = ?, updated_at = datetime('now') WHERE id = ?").bind('AI did not answer: ' + clip(err && err.message, 200), id).run();
       return json({ ok: false, error: 'The AI could not write this estimate just now. Try again in a minute.' }, 424);

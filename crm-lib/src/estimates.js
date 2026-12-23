@@ -16,7 +16,7 @@
       '.ebrow{display:flex;justify-content:space-between;font-size:.9rem}.ewait{padding:1.2rem;text-align:center}.ewait .spin{width:34px;height:34px;border:4px solid #9FD3DC;border-top-color:#0A5C6B;border-radius:50%;margin:0 auto .7rem;animation:espin 1s linear infinite}@keyframes espin{to{transform:rotate(360deg)}}';
     document.head.appendChild(st);
   })();
-  var SUP = ['Home Depot', "Lowe's", 'Harbor Freight', 'Linde', 'Sunbelt', 'Home Depot rental', 'Other'];
+  var SUP = ['Home Depot', "Lowe's", 'Harbor Freight', 'Linde', 'Sunbelt', 'Home Depot rental', 'Zoro', 'Other'];
   function supUrl(s, q) {
     q = String(q || '').trim(); var e = encodeURIComponent(q);
     if (s === 'Home Depot') return 'https://www.homedepot.com/s/' + e;
@@ -24,6 +24,7 @@
     if (s === 'Harbor Freight') return 'https://www.harborfreight.com/search?q=' + e;
     if (s === 'Linde') return 'https://www.google.com/search?q=' + encodeURIComponent('Linde Gas & Equipment ' + q);
     if (s === 'Sunbelt') return 'https://www.google.com/search?q=' + encodeURIComponent('site:sunbeltrentals.com ' + q);
+    if (s === 'Zoro') return 'https://www.google.com/search?q=' + encodeURIComponent('site:zoro.com ' + q);
     if (s === 'Home Depot rental') return 'https://www.google.com/search?q=' + encodeURIComponent('site:homedepot.com tool rental ' + q);
     return 'https://www.google.com/search?q=' + e;
   }
@@ -32,6 +33,12 @@
     if (list.indexOf(it.supplier) < 0 && it.supplier !== 'Other') list.push(it.supplier);
     if (kind !== 'rental' && list.indexOf('Harbor Freight') < 0 && /tool|disc|grind|abrasive|tarp|glove|brush|blade|clamp/i.test(it.desc)) list.push('Harbor Freight');
     return '<div class="eleft">' + list.map(function (s) { return '<a target="_blank" rel="noopener" class="' + (s === it.supplier ? 'pick' : '') + '" href="' + esc(supUrl(s, it.search || it.desc)) + '">' + esc(s === 'Home Depot rental' ? 'HD rental' : s) + '</a>'; }).join('') + '</div>';
+  }
+  function srcTag(src, w) {
+    if (src === 'book') return '<span class="esrc book">Your saved ' + w + '</span>';
+    if (src === 'you') return '<span class="esrc">Your ' + w + '</span>';
+    if (src === 'starter') return '<span class="esrc">Starter ' + w + ' from My prices, check it</span>';
+    return '<span class="esrc">AI estimate, check it</span>';
   }
   function num(v) { var n = parseFloat(String(v == null ? '' : v).replace(/[$,%\s]/g, '')); return isFinite(n) ? n : 0; }
   function r2(n) { return Math.round(n * 100) / 100; }
@@ -144,13 +151,13 @@
       var locked = !!e.quote_id && ['sent', 'approved'].indexOf(e.quote_status) >= 0;
       var dis = locked ? ' disabled' : '';
       function matRow(m, i) {
-        return '<tr data-i="' + i + '"><td><input class="mdesc" value="' + esc(m.desc) + '" maxlength="160"' + dis + '>' + supLinks('material', m) + (m.src === 'book' ? '<span class="esrc book">Your saved price</span>' : m.src === 'you' ? '<span class="esrc">Your price</span>' : '<span class="esrc">AI estimate, check it</span>') + '</td>' +
+        return '<tr data-i="' + i + '"><td><input class="mdesc" value="' + esc(m.desc) + '" maxlength="160"' + dis + '>' + supLinks('material', m) + srcTag(m.src, 'price') + '</td>' +
           '<td class="n"><input class="mqty" inputmode="decimal" value="' + esc(m.qty) + '"' + dis + '></td><td class="u"><input class="munit" value="' + esc(m.unit) + '" maxlength="16"' + dis + '></td>' +
           '<td class="n"><input class="mcost" inputmode="decimal" value="' + esc(m.cost) + '"' + dis + '></td><td><select class="msup"' + dis + '>' + opts(SUP, m.supplier) + '</select></td>' +
           '<td class="tot">' + money(num(m.qty) * num(m.cost)) + (locked ? '' : '<br><button type="button" class="btn sm" data-save="m' + i + '">Save price</button><button type="button" class="x" data-rm="m' + i + '" aria-label="Remove">×</button>') + '</td></tr>';
       }
       function rentRow(m, i) {
-        return '<tr data-i="' + i + '"><td><input class="rdesc" value="' + esc(m.desc) + '" maxlength="160"' + dis + '>' + supLinks('rental', m) + (m.src === 'book' ? '<span class="esrc book">Your saved rate</span>' : m.src === 'you' ? '<span class="esrc">Your rate</span>' : '<span class="esrc">AI estimate, check it</span>') + '</td>' +
+        return '<tr data-i="' + i + '"><td><input class="rdesc" value="' + esc(m.desc) + '" maxlength="160"' + dis + '>' + supLinks('rental', m) + srcTag(m.src, 'rate') + '</td>' +
           '<td class="n"><input class="rqty" inputmode="decimal" value="' + esc(m.qty) + '"' + dis + '></td><td class="n"><input class="rdays" inputmode="decimal" value="' + esc(m.days) + '"' + dis + '></td>' +
           '<td class="n"><input class="rrate" inputmode="decimal" value="' + esc(m.rate) + '"' + dis + '></td><td><select class="rsup"' + dis + '>' + opts(SUP, m.supplier) + '</select></td>' +
           '<td class="tot">' + money(num(m.qty) * num(m.days) * num(m.rate)) + (locked ? '' : '<br><button type="button" class="btn sm" data-save="r' + i + '">Save rate</button><button type="button" class="x" data-rm="r' + i + '" aria-label="Remove">×</button>') + '</td></tr>';
@@ -167,7 +174,7 @@
       }
       var who = e.contact_company && e.contact_company !== e.contact_name ? e.contact_company : e.contact_name;
       var priced = res.materials.length || res.labor.length || res.rentals.length;
-      view.innerHTML = '<div class="bar"><h1>' + esc(e.title) + '</h1><a class="btn sm" href="#/estimates">All AI quotes</a></div>' +
+      view.innerHTML = '<div id="estpage"><div class="bar"><h1>' + esc(e.title) + '</h1><a class="btn sm" href="#/estimates">All AI quotes</a></div>' +
         '<section class="card"><div class="facts"><div><span>Client</span>' + (e.contact_id ? '<a href="#/contact/' + e.contact_id + '"><b>' + esc(who) + '</b></a>' : '<select id="ecli">' + opts(clients.map(function (k) { return [String(k.id), k.name + (k.company && k.company !== k.name ? ' (' + k.company + ')' : '')]; }), '', 'Pick the client') + '</select>') + '</div>' +
         '<div><span>Trade</span><b>' + esc(e.trade || 'Not set') + '</b><small>' + esc(e.business || '') + '</small></div>' +
         '<div><span>Job</span>' + (e.job_id ? '<a href="#/job/' + e.job_id + '"><b>Open the job</b></a>' : '<b>Not booked yet</b>') + '</div>' +
@@ -199,7 +206,8 @@
           '<section class="card"><div class="acts">' + (locked ? '' : '<button class="btn" id="esave">Save changes</button>') +
           (e.quote_id ? '<a class="btn solid" href="#/quote/' + e.quote_id + '">Open quote ' + esc(e.quote_number) + '</a>' : '<button class="btn solid" id="equote">Make the quote</button>') +
           '<button class="btn" id="edel">Delete</button></div>' + (locked ? '<p class="muted small">The quote was sent, so this estimate is locked. It stays as the job budget.</p>' : '') + '</section>'
-        ) : '<section class="card"><button class="btn" id="edel">Delete</button></section>');
+        ) : '<section class="card"><button class="btn" id="edel">Delete</button></section>') + '</div>';
+      var pg = document.getElementById('estpage');
 
       // read the screen back into an object
       function readRes() {
@@ -238,10 +246,10 @@
       function reload() { return save(true).then(function () { return estimate(e.id); }); }
       if (priced) {
         shop();
-        view.addEventListener('input', function (ev) { if (ev.target.closest('.etbl') || ev.target.closest('.esets')) recalc(); });
-        view.addEventListener('change', function (ev) { if (ev.target.closest('.etbl') || ev.target.closest('.esets')) recalc(); });
+        pg.addEventListener('input', function (ev) { if (ev.target.closest('.etbl') || ev.target.closest('.esets')) recalc(); });
+        pg.addEventListener('change', function (ev) { if (ev.target.closest('.etbl') || ev.target.closest('.esets')) recalc(); });
       }
-      view.addEventListener('click', function (ev) {
+      pg.addEventListener('click', function (ev) {
         var b = ev.target.closest('button'); if (!b) return;
         var rm = b.getAttribute('data-rm'), sv = b.getAttribute('data-save'), rf = b.getAttribute('data-rmf');
         if (rm) { var r = readRes(), k = rm[0], i = +rm.slice(1); (k === 'm' ? r.materials : k === 'r' ? r.rentals : r.labor).splice(i, 1); res = r; api('estimates/' + e.id, { method: 'PUT', body: { result: r, settings: readSet() } }).then(function () { return estimate(e.id); }).catch(fail); }
@@ -275,17 +283,19 @@
   function priceBook() {
     setTab('pricebook');
     return api('pricebook').then(function (d) {
-      var row = function (p) { return '<div class="row"><div class="row-main"><b>' + esc(p.name) + '</b><span class="sub">' + esc([p.kind === 'rental' ? 'Rental per day' : 'Material', p.supplier, p.unit, 'updated ' + when(p.updated_at)].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + money(p.cost) + '</span><button class="btn sm" data-pdel="' + p.id + '">Remove</button></div></div>'; };
-      view.innerHTML = '<div class="bar"><h1>My prices</h1><a class="btn sm" href="#/estimates">AI quotes</a></div>' +
-        '<section class="card"><p class="small">Your real costs for things you buy or rent often. Every new AI quote uses these first, in place of the AI\'s guess. Tap Save price on any line of an AI quote to add it here.</p>' +
+      var row = function (p) { return '<div class="row"><div class="row-main"><b>' + esc(p.name) + (p.source === 'starter' ? ' <span class="tag later">Starter</span>' : '') + '</b><span class="sub">' + esc([p.kind === 'rental' ? 'Rental per day' : 'Material', p.supplier, p.unit, p.source === 'starter' ? p.note : 'updated ' + when(p.updated_at)].filter(Boolean).join(' · ')) + '</span></div><div class="row-side"><span class="amt">' + money(p.cost) + '</span><button class="btn sm" data-pdel="' + p.id + '">Remove</button></div></div>'; };
+      view.innerHTML = '<div id="pbpage"><div class="bar"><h1>My prices</h1><a class="btn sm" href="#/estimates">AI quotes</a></div>' +
+        '<section class="card"><p class="small">Your real costs for things you buy or rent often. Every new AI quote uses these first, in place of the AI\'s guess. Tap Save price on any line of an AI quote to add it here. Prices marked Starter came from store websites and a public Sunbelt price sheet so first quotes are not guesses; your own price replaces a starter price.</p>' +
         '<form id="pbf" class="form"><label>Item<input name="name" maxlength="160" required placeholder="Like: 2x4x8 pressure treated"></label>' +
         '<div class="esets"><label>Your cost<input name="cost" inputmode="decimal" required></label><label>Unit<input name="unit" maxlength="16" placeholder="ea, ft, lb, day"></label>' +
         '<label>Kind<select name="kind">' + opts([['material', 'Material'], ['rental', 'Rental (per day)']], 'material') + '</select></label><label>Supplier<select name="supplier">' + opts(SUP, 'Home Depot') + '</select></label></div>' +
         '<button class="btn solid" type="submit">Add price</button></form></section>' +
-        '<section class="card list">' + (d.items.map(row).join('') || '<p class="muted">No saved prices yet.</p>') + '</section>';
+        '<section class="card list">' + (d.items.map(row).join('') || '<p class="muted">No saved prices yet.</p>') + '</section>' +
+        '<section class="card"><button class="btn" id="pbst">Add any missing starter prices</button></section></div>';
+      document.getElementById('pbst').addEventListener('click', function () { api('pricebook/starter', { method: 'POST', body: {} }).then(function (r) { toast(r.added ? 'Added ' + r.added + ' starter prices' : 'All starter prices are already here'); return priceBook(); }).catch(fail); });
       var f = document.getElementById('pbf');
       f.addEventListener('submit', function (ev) { ev.preventDefault(); api('pricebook', { method: 'POST', body: formData(f) }).then(function () { toast('Saved'); return priceBook(); }).catch(fail); });
-      view.addEventListener('click', function (ev) { var b = ev.target.closest('[data-pdel]'); if (!b) return; api('pricebook/' + b.getAttribute('data-pdel'), { method: 'DELETE' }).then(function () { return priceBook(); }).catch(fail); });
+      document.getElementById('pbpage').addEventListener('click', function (ev) { var b = ev.target.closest('[data-pdel]'); if (!b) return; api('pricebook/' + b.getAttribute('data-pdel'), { method: 'DELETE' }).then(function () { return priceBook(); }).catch(fail); });
     });
   }
 
