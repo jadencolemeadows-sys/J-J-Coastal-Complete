@@ -154,7 +154,7 @@ Return up to 8 opportunities as a JSON array in a ```json block, each object wit
 title, client (company or agency name), location (city, FL), county, kind (expansion | new_build | public_bid | maintenance | shutdown),
 scope (what J&J would do, one or two sentences), est_low and est_high (numbers, J&J's share in US dollars, your best estimate),
 timing (when the work happens), deadline (YYYY-MM-DD if a bid or response is due, else empty),
-source_url (the page you read it on), source_name, website (client's site if known),
+source_url (the exact article, notice or bid page about this project that you read, never a home page or search page), source_name, website (client's site if known),
 phone and email (only if printed on the client's own site or the bid notice, else empty).
 If you find nothing that fits, return []."""
     text, meta = ask(prompt, search=True, temperature=0.2)
@@ -181,6 +181,16 @@ SCORE_SCHEMA = {
 }
 
 
+def job_page(url):
+    """True only for a page about the job: a bare home page (no path) is not a source."""
+    from urllib.parse import urlparse
+    try:
+        u = urlparse(str(url or ""))
+    except ValueError:
+        return False
+    return u.scheme in ("http", "https") and bool(u.netloc) and bool(u.path.strip("/"))
+
+
 def norm(s):
     return re.sub(r"[^a-z0-9]+", " ", str(s or "").lower()).strip()
 
@@ -192,7 +202,7 @@ def score_and_draft(cands, snap, today):
     seen = set()
     for c in cands:
         client, title = str(c.get("client") or "").strip(), str(c.get("title") or "").strip()
-        if not title or not client:
+        if not title or not client or not job_page(c.get("source_url")):
             continue
         k = re.sub(r"\s+", " ", re.sub(r"[^a-z0-9|]+", " ", (client + "|" + title).lower())).strip()[:200]
         if k in keys or k in seen:

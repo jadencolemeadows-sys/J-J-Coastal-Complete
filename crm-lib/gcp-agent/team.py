@@ -209,7 +209,7 @@ If nothing fits, return []."""
     for c in cands:
         k = bid_key(c)
         due = str(c.get("due_date") or "")
-        if not c.get("title") or not c.get("agency") or not c.get("source_url") or k in keys or k in seen or due < (t + dt.timedelta(days=2)).isoformat():
+        if not c.get("title") or not c.get("agency") or not core.job_page(c.get("source_url")) or k in keys or k in seen or due < (t + dt.timedelta(days=2)).isoformat():
             continue
         seen.add(k)
         fresh.append(c)

@@ -32,6 +32,7 @@ const longText = (s, n) => { s = String(s == null ? '' : s).replace(/\r/g, '').r
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const httpUrl = (s) => { try { const u = new URL(String(s)); return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString().slice(0, 600) : null; } catch { return null; } };
+const jobPage = (s) => { const u = httpUrl(s); if (!u) return null; try { return new URL(u).pathname.replace(/\/+$/, '') ? u : null; } catch { return null; } };
 const emailOk = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '').trim());
 const cents = (n) => Math.round(n * 100) / 100;
 const randHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -307,7 +308,7 @@ async function saveBids(db, b) {
   let added = 0, dup = 0, skipped = 0, tasks = 0;
   for (const x of list) {
     const title = clip(x.title, 200), agency = clip(x.agency, 140), number = clip(x.number, 60);
-    const src = httpUrl(x.source_url), due = isDate(x.due_date) ? x.due_date : null;
+    const src = jobPage(x.source_url), due = isDate(x.due_date) ? x.due_date : null;
     if (!title || !agency || !src || !due || due < today) { skipped++; continue; }
     const bkey = keyOf(agency + '|' + (number || title));
     if (await db.prepare('SELECT id FROM agent_bids WHERE bkey = ?').bind(bkey).first()) { dup++; continue; }

@@ -25,6 +25,8 @@ const longText = (s, n) => { s = String(s == null ? '' : s).replace(/\r/g, '').t
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : null; };
 const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
 const httpUrl = (s) => { try { const u = new URL(String(s)); return u.protocol === 'https:' || u.protocol === 'http:' ? u.toString().slice(0, 600) : null; } catch { return null; } };
+// A source has to be a page about the job: a bare home page (no path) does not count.
+export const jobPage = (s) => { const u = httpUrl(s); if (!u) return null; try { const p = new URL(u).pathname.replace(/\/+$/, ''); return p ? u : null; } catch { return null; } };
 
 function todayET() {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
@@ -156,10 +158,10 @@ export function findKey(f) {
 async function saveFinds(db, b) {
   const list = Array.isArray(b.finds) ? b.finds.slice(0, 40) : [];
   const day = isDate(b.found_on) ? b.found_on : todayET();
-  let added = 0, dup = 0, prospects = 0;
+  let added = 0, dup = 0, prospects = 0, skipped = 0;
   for (const f of list) {
     const title = clip(f.title, 200), client = clip(f.client, 120);
-    if (!title) continue;
+    if (!title || !jobPage(f.source_url)) { skipped++; continue; }
     const fkey = findKey({ client, title });
     const exists = await db.prepare('SELECT id FROM agent_finds WHERE fkey = ?').bind(fkey).first();
     if (exists) { dup++; continue; }
@@ -191,7 +193,7 @@ async function saveFinds(db, b) {
       .bind(fkey, title, client || null, rec.location || null, rec.county || null, rec.est_low, rec.est_high, rec.scope || null, rec.why || null, rec.timing || null, rec.deadline, rec.kind || null, rec.source_url, rec.source_name || null, rec.phone || null, rec.email, rec.website, rec.score, rec.draft_subject || null, rec.draft_body || null, cid, day).run();
     added++;
   }
-  return { ok: true, added, dup, prospects };
+  return { ok: true, added, dup, prospects, skipped };
 }
 
 // ---------- in-app page data (signed-in owner or office only) ----------
