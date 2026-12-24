@@ -10,6 +10,7 @@ import { ask } from './brain.js';
 import { KNOWLEDGE } from './knowledge.js';
 import { processInbox, mailStatus } from './mailin.js';
 import { proApi, reconcile, reconcileStmts, runAgreements, calendarFeed } from './pro.js';
+import { maybeSync, syncAll, startUrl, finishSignIn, gmailStatus } from './gmail.js';
 import { agentRoute, agentApi } from './agent.js';
 
 const COOKIE = 'jjcrm';
@@ -101,7 +102,7 @@ export function bizFor(service) { return /industrial|millwright|welding|fabricat
 const bizParam = (url) => (BUSINESSES.includes(url.searchParams.get('business')) ? url.searchParams.get('business') : null);
 const OFF_PIPE = "('won','lost','outreach','prospect')";
 const ROLES = ['owner', 'office', 'tech'];
-const TECH_OK = ['me', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe', 'leadphoto'];
+const TECH_OK = ['me', 'ping', 'logout', 'password', 'dashboard', 'jobs', 'contacts', 'invoices', 'trades', 'timesheets', 'tasks', 'location', 'pipelines', 'photo', 'transcribe', 'leadphoto'];
 const COST_KINDS = ['parts', 'materials', 'labor', 'equipment', 'other'];
 const EXP_CATS = ['fuel', 'vehicle', 'tools', 'insurance', 'phone', 'software', 'marketing', 'rent', 'fees', 'other'];
 const INV_STATUSES = ['draft', 'sent', 'paid', 'void', 'cancelled'];
@@ -317,6 +318,41 @@ async function api(req, db, user, parts, url, env, context) {
   if (isTech && !TECH_OK.includes(res)) return deny();
   const techJob = async (jid) => !!(await db.prepare('SELECT id FROM jobs WHERE id = ? AND assigned_to = ?').bind(jid, user.id).first());
   const techContact = async (cid) => !!(await db.prepare('SELECT id FROM jobs WHERE contact_id = ? AND assigned_to = ?').bind(cid, user.id).first());
+
+  // Live updates: an open CRM checks in every 25 seconds. This also checks Gmail (at most every 20 seconds overall).
+  if (res === 'ping' && m === 'GET') {
+    let sync = null;
+    if (!isTech) {
+      const run = maybeSync(db, gmailHelpers(env, context)).catch((e) => ({ errors: [String(e && e.message)] }));
+      if (context && context.waitUntil) context.waitUntil(run); // a slow check finishes after the answer goes back
+      sync = await Promise.race([run, new Promise((ok) => setTimeout(() => ok({ slow: true }), 9000))]);
+    }
+    const v = await db.prepare(`SELECT (SELECT MAX(id) FROM notes) || '.' || COALESCE((SELECT MAX(id) FROM messages),0) || '.' || COALESCE((SELECT MAX(updated_at) FROM contacts),'') || '.' || COALESCE((SELECT MAX(updated_at) FROM jobs),'') || '.' || COALESCE((SELECT MAX(updated_at) FROM invoices),'') || '.' || COALESCE((SELECT MAX(id) FROM mail_unfiled),0) || '.' || COALESCE((SELECT MAX(updated_at) FROM mail_drafts),'') || '.' || COALESCE((SELECT MAX(id) FROM text_queue),0) || '.' || COALESCE((SELECT MAX(id) FROM tasks),0) AS v`).first().catch(() => ({ v: String(Date.now()) }));
+    return json({ ok: true, v: v.v, filed: sync && sync.filed ? sync.filed : 0, errors: sync && sync.errors && sync.errors.length ? sync.errors : undefined });
+  }
+  if (res === 'gmail') {
+    if (isTech) return deny();
+    const gh = gmailHelpers(env, context);
+    if (m === 'GET' && !idStr) return json({ ok: true, ...(await gmailStatus(db)), redirect: url.origin + '/crm/gmail/callback' });
+    if (!isOwner) return deny();
+    if (m === 'PUT' && idStr === 'keys') {
+      const cid = oneLine(body.client_id, 200), sec = oneLine(body.client_secret, 200);
+      if (!/^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/.test(cid)) return json({ ok: false, error: 'The Client ID ends in .apps.googleusercontent.com. Copy it from Google Cloud, Credentials.' }, 400);
+      if (sec.length < 10) return json({ ok: false, error: 'Paste the Client secret too.' }, 400);
+      await db.batch([['gmail_client_id', cid], ['gmail_client_secret', await seal(db, env, sec)]].map(([k, v]) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').bind(k, v)));
+      return json({ ok: true });
+    }
+    if (m === 'GET' && idStr === 'start') {
+      const u = await startUrl(db, gh, url.origin, oneLine(url.searchParams.get('hint'), 120));
+      return u ? json({ ok: true, url: u }) : json({ ok: false, error: 'Save the Google Client ID and secret first.' }, 400);
+    }
+    if (m === 'POST' && idStr === 'sync') return json({ ok: true, ...(await syncAll(db, gh, { drafts: true })) });
+    if (m === 'DELETE' && idStr) {
+      const em = decodeURIComponent(idStr).toLowerCase();
+      await db.batch([db.prepare('DELETE FROM gmail_accounts WHERE email = ?').bind(em), db.prepare('DELETE FROM gmail_queue WHERE account = ?').bind(em)]);
+      return json({ ok: true });
+    }
+  }
 
   const pro = await proApi({ req, db, user, parts, url, body, isTech, isOwner, h: { json, oneLine, clip, isDate, addDays, todayET, BUSINESSES, JOB_COLS } });
   if (pro) return pro;
@@ -1600,7 +1636,7 @@ async function api(req, db, user, parts, url, env, context) {
         args.push(like, like, like, like, like, like);
         if (dq.length >= 3) args.push(`%${dq}%`);
       }
-      const rows = await db.prepare(`SELECT ${CONTACT_COLS} FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY urgent DESC, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, id DESC LIMIT 500`).bind(...args).all();
+      const rows = await db.prepare(`SELECT ${CONTACT_COLS.replace('details,', 'substr(details, 1, 240) AS details,')} FROM contacts ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY urgent DESC, CASE WHEN follow_up IS NULL THEN 1 ELSE 0 END, follow_up, id DESC LIMIT 500`).bind(...args).all();
       return json({ ok: true, contacts: rows.results });
     }
     if (!id && m === 'POST') {
@@ -2577,6 +2613,12 @@ export async function handle(context) {
   const user = await currentUser(req, db);
   if (!user) return isApi ? json({ ok: false, error: 'signed_out' }, 401) : redirect('/crm/login');
 
+  // Google sends Jaden back here after he lets the CRM read his Gmail.
+  if (path === '/gmail/callback' && req.method === 'GET') {
+    if (user.role !== 'owner' && !(await db.prepare('SELECT 1 FROM users WHERE id = ? AND id = (SELECT MIN(id) FROM users)').bind(user.id).first())) return redirect('/crm/');
+    const r = await finishSignIn(db, gmailHelpers(env, context), url.origin, url).catch((e) => ({ ok: false, error: e && e.message }));
+    return redirect('/crm/#/settings?gmail=' + encodeURIComponent(r.ok ? 'ok:' + r.email : 'err:' + (r.error || 'Something went wrong.')));
+  }
   if (path === '' || path === '/index.html') {
     const role = ROLES.includes(user.role) ? user.role : 'tech';
     const stages = await pipeStages(db, null).catch(() => null);
@@ -3039,6 +3081,9 @@ async function pushTo(db, env, sql, binds, msg) {
   return sent;
 }
 // The office: everyone but techs (customer names stay off techs' phones).
+function gmailHelpers(env, context) {
+  return { env, seal, unseal, todayET, notify: (msg) => notifyOffice(env.DB, env, msg) };
+}
 function notifyOffice(db, env, msg) {
   return pushTo(db, env, "SELECT p.* FROM push_subs p JOIN users u ON u.id = p.user_id WHERE u.id = (SELECT MIN(id) FROM users) OR u.role <> 'tech'", [], msg);
 }

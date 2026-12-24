@@ -177,6 +177,7 @@ export async function proApi(ctx) {
           (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_in') AS ins,
           (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out') AS outs,
           (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'bounce') AS bounces,
+          (SELECT COUNT(*) FROM mail_drafts d WHERE d.contact_id = c.id AND d.status = 'sent') AS dsent,
           (SELECT body FROM notes n WHERE n.contact_id = c.id AND n.kind IN ${EMAIL_KINDS} ORDER BY n.created_at DESC LIMIT 1) AS last_body,
           (SELECT body FROM notes n WHERE n.contact_id = c.id AND n.kind = 'agent_find' ORDER BY n.id DESC LIMIT 1) AS find,
           (SELECT json_object('id', d.id, 'to', d.to_addr, 'subject', d.subject, 'body', d.body, 'url', d.url, 'at', d.updated_at, 'sent', (SELECT COUNT(*) FROM notes n WHERE n.contact_id = c.id AND n.kind = 'email_out' AND n.created_at >= d.created_at)) FROM mail_drafts d WHERE d.contact_id = c.id AND d.status = 'ready' ORDER BY d.id DESC LIMIT 1) AS draft
@@ -197,9 +198,9 @@ export async function proApi(ctx) {
     const list = rows.results.map((r) => { let dr = null; try { dr = r.draft ? JSON.parse(r.draft) : null; } catch {} if (dr && dr.sent) dr = null; return {
       draft: dr,
       id: r.id, name: r.name, company: r.company, email: r.email, phone: r.phone, status: r.status, business: r.business, follow_up: r.follow_up,
-      project: projOf(r).slice(0, 200), last_at: r.last_at, replies: r.ins, sent: r.outs, bounced: r.bounces,
+      project: projOf(r).slice(0, 200), last_at: r.last_at, replies: r.ins, sent: r.outs || r.dsent, bounced: r.bounces,
       subject: subjectOf(r.last_body), snippet: r.last_body ? snippetOf(r.last_body) : '',
-      state: r.ins ? 'replied' : r.bounces && !r.outs ? 'bounced' : dr ? 'ready' : r.outs ? 'sent' : r.email ? 'noemail' : 'call',
+      state: r.ins ? 'replied' : r.bounces && !r.outs ? 'bounced' : dr ? 'ready' : (r.outs || r.dsent) ? 'sent' : r.email ? 'noemail' : 'call',
     }; });
     const cnt = list.reduce((a, r) => { a[r.state] = (a[r.state] || 0) + 1; return a; }, { all: list.length });
     return json({ ok: true, view: 'projects', projects: list, pcounts: cnt, counts: { unfiled: unf.results[0].n } });

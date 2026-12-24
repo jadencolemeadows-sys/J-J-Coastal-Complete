@@ -100,7 +100,7 @@
   // in the background; if anything changed, the screen quietly redraws (never while you are typing).
   // Any save clears the memory so the next screen is always up to date.
   var CACHE = {}, CACHE_N = 0, routePaths = {}, softTimer = null;
-  var NOCACHE = /^(places|brain|tracker|location|messages|scan|team-map|media|bank|stripe|meta|transcribe|push|me$|calfeed|users)/;
+  var NOCACHE = /^(places|brain|tracker|location|messages|scan|team-map|media|bank|stripe|meta|transcribe|push|me$|calfeed|users|ping|gmail)/;
   function net(path, init) {
     return fetch('/crm/api/' + path, init).then(function (r) {
       if (r.status === 401) { location.replace('/crm/login'); throw new Error('signed out'); }
@@ -645,10 +645,11 @@
     var tech = ME.role === 'tech', owner = ME.role === 'owner';
     return Promise.all([api('me'), tech ? null : api('users'), tech ? null : api('automations'), tech ? null : api('settings'), textingSettings(), stripeSettings(), metaSettings(), scoutSettings()]).then(function (r) {
       var me = r[0].user, us = r[1], au = r[2] ? r[2].automations : [], st = r[3] || {}, twHtml = r[4] + r[6] + r[7] + r[5];
+      setTimeout(gmailCard, 0);
       view.innerHTML = '<div class="bar"><h1>Settings</h1></div>' +
         '<section class="card"><p>Signed in as <b>' + esc(me.name) + '</b> (' + esc(me.username) + '), ' + esc(label(ROLE_L, me.role).split(' (')[0].toLowerCase()) + '</p><button class="btn wide" id="out">Sign out</button></section>' +
         (tech ? '' : alertsCard()) +
-        (owner ? '<div id="mailcard"></div>' : '') +
+        (owner ? '<section class="card" id="gmailcard"></section><div id="mailcard"></div>' : '') +
         twHtml + (tech ? '' : '<section class="card"><h2>How customers can pay</h2><p class="muted small">Shows on every invoice under the total. For example: Zelle to info@jjcoastalcomplete.pro, or checks to J&amp;J Coastal Complete LLC.</p><form id="payf" class="form"><textarea name="pay_instructions" rows="3" maxlength="1000">' + esc(st.pay_instructions || '') + '</textarea><button class="btn sm" type="submit">Save</button></form></section>' +
           '<section class="card"><h2>Google review link</h2><p class="muted small">Used when you ask a customer for a review after a paid job. In your Google Business Profile, tap Ask for reviews and copy the link.</p><form id="revf" class="form"><input name="review_link" maxlength="500" placeholder="https://g.page/r/..." value="' + esc(st.review_link || '') + '"><button class="btn sm" type="submit">Save</button></form></section>' +
         '<section class="card"><h2>Text automations</h2><p class="muted small">When something happens (a website request, a job booked or finished, a job tomorrow), the text shows up on Home ready to send from your phone. Use {first_name}, {date}, {time}, {location}, {price} or {work} to fill in details. Leads from cold intro emails never get these texts.</p>' +
@@ -2456,6 +2457,54 @@
     });
   }
 
+  // ---------- live updates: every 25 seconds while the CRM is open and on screen ----------
+  var liveV = null, liveBusy = false, liveTimer = null;
+  var LIVE_SKIP = /^#\/(brain|map|tracker|scan|addleads|import|newjob|new\b|plan\/new)|\/edit/;
+  function livePing() {
+    if (liveBusy || document.visibilityState === 'hidden' || (navigator.onLine === false)) return;
+    liveBusy = true;
+    api('ping').then(function (d) {
+      var changed = liveV !== null && d.v !== liveV; liveV = d.v;
+      if (!changed) return;
+      CACHE = {};
+      var a = document.activeElement;
+      if (LIVE_SKIP.test(location.hash || '') || (a && view.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) || view.querySelector('form.dirty')) return;
+      route(null, true);
+    }).catch(function () {}).then(function () { liveBusy = false; });
+  }
+  function liveStart() { clearInterval(liveTimer); liveTimer = setInterval(livePing, 25000); livePing(); }
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') livePing(); });
+  window.addEventListener('focus', livePing);
+  window.addEventListener('online', livePing);
+
+  // ---------- Gmail sync card (Settings) ----------
+  function gmailCard() {
+    var box = document.getElementById('gmailcard'); if (!box) return;
+    var m = /[?&]gmail=([^&]*)/.exec(location.hash || ''), msg = m ? decodeURIComponent(m[1]) : '';
+    api('gmail').then(function (d) {
+      var rows = d.accounts.map(function (a) {
+        return '<div class="row"><div class="row-main"><b>' + esc(a.email) + '</b><span class="sub">' + (a.last_error ? '<span class="tag late">' + esc(a.last_error) + '</span>' : a.last_ok_at ? 'Checked ' + esc(when(a.last_ok_at)) : 'Waiting for the first check') + '</span></div>' +
+          '<div class="row-side"><button class="btn sm" data-greconn="' + esc(a.email) + '">Reconnect</button><button class="btn sm" data-gdel="' + esc(a.email) + '">Disconnect</button></div></div>';
+      }).join('');
+      box.innerHTML = '<h2>Email sync (Gmail)</h2>' +
+        (msg ? '<p class="small ' + (msg.indexOf('ok:') === 0 ? '' : 'tag late') + '">' + esc(msg.indexOf('ok:') === 0 ? 'Connected ' + msg.slice(3) + '. Your email starts showing in the CRM within a minute.' : msg.slice(4)) + '</p>' : '') +
+        '<p class="muted small">The CRM reads your Gmail itself (it never sends, changes or deletes anything) and files every email you send or get on the right contact, job and invoice. While the CRM is open it checks every 25 seconds.</p>' +
+        (rows ? '<div class="list">' + rows + '</div>' : '') +
+        (d.keys ? '<div class="acts"><button class="btn solid sm" id="gconn">Connect a Gmail</button>' + (d.accounts.length ? '<button class="btn sm" id="gsync">Check now</button>' : '') + '</div>' +
+          (d.waiting ? '<p class="muted small">' + d.waiting + ' emails waiting to be filed.</p>' : '') : '') +
+        '<details' + (d.keys ? '' : ' open') + '><summary>Google keys' + (d.keys ? ' (saved, ' + esc(d.client_id_end) + ')' : '') + '</summary>' +
+        '<ol class="small"><li>In Google Cloud (project JJ CRM), turn on the Gmail API.</li><li>Google Auth Platform: audience Internal (for jaden@jjcoastalcomplete.pro).</li><li>Clients, Create client, Web application. Authorized redirect URI: <b>' + esc(d.redirect) + '</b></li><li>Paste the Client ID and Client secret here.</li></ol>' +
+        '<form class="form" id="gkeys"><label>Client ID<input name="client_id" autocomplete="off" spellcheck="false" placeholder="....apps.googleusercontent.com"></label><label>Client secret<input name="client_secret" type="password" autocomplete="off"></label><button class="btn sm solid" type="submit">Save keys</button></form></details>';
+      var f = document.getElementById('gkeys');
+      f.addEventListener('submit', function (e) { e.preventDefault(); api('gmail/keys', { method: 'PUT', body: formData(f) }).then(function () { toast('Google keys saved'); gmailCard(); }).catch(fail); });
+      function connect(hint) { api('gmail/start' + (hint ? '?hint=' + encodeURIComponent(hint) : '')).then(function (r) { location.href = r.url; }).catch(fail); }
+      var c = document.getElementById('gconn'); if (c) c.addEventListener('click', function () { connect(''); });
+      var sy = document.getElementById('gsync'); if (sy) sy.addEventListener('click', function () { sy.disabled = true; api('gmail/sync', { method: 'POST', body: {} }).then(function (r) { toast(r.filed ? r.filed + ' emails filed' : (r.errors && r.errors.length ? r.errors[0] : 'All caught up')); gmailCard(); }).catch(function (e) { sy.disabled = false; fail(e); }); });
+      [].forEach.call(box.querySelectorAll('[data-greconn]'), function (b) { b.addEventListener('click', function () { connect(b.getAttribute('data-greconn')); }); });
+      [].forEach.call(box.querySelectorAll('[data-gdel]'), function (b) { b.addEventListener('click', function () { if (!confirm('Stop reading ' + b.getAttribute('data-gdel') + '?')) return; api('gmail/' + encodeURIComponent(b.getAttribute('data-gdel')), { method: 'DELETE' }).then(gmailCard).catch(fail); }); });
+    }).catch(function () {});
+  }
+
   // ---------- router ----------
   function route(ev, soft) {
     routePaths = {};
@@ -2531,5 +2580,5 @@
     if (ME.role === 'tech' && bs) bs.style.display = 'none';
     if (d.boot && BOOT.stages) { applyStages(BOOT.stages); return; }
     return api('pipelines').then(function (p) { applyStages(p.stages); }).catch(function () {});
-  }).catch(function () {}).then(function () { route(); });
+  }).catch(function () {}).then(function () { route(); liveStart(); });
 })();
