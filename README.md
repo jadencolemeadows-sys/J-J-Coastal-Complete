@@ -29,6 +29,7 @@ The live site is https://jjcoastalcomplete.pro (also at https://j-j-coastal-comp
 
 - `robots.txt` lets search engines crawl every page and points them to the sitemap.
 - `sitemap.xml` lists every page at https://jjcoastalcomplete.pro. When a page is added, add it here too.
+- Every page is wrapped in `<!--email_off-->` ... `<!--/email_off-->` (right after `<html lang="en">` and right before `</html>`). That stops Cloudflare's email scrambling from turning the info@ email link into a `/cdn-cgi/l/email-protection` link, which search crawlers see as a broken page. Keep both lines on every new page.
 
 ## AI search (ChatGPT, Google AI answers, Perplexity, Claude, Copilot)
 
